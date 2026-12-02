@@ -10,6 +10,7 @@ export const DEFAULT_RESOURCE_PATH = join(RESOURCES_DIR, "storage.json");
 export const LOG_FILE_PATH = join(PROJECT_ROOT, "server", "log.txt");
 
 export const OPA_BASE_URL = "http://localhost:8181";
+export const OPA_ENDPOINT_DISPLAY = "localhost:8181";
 export const OPA_HEALTH_URL = `${OPA_BASE_URL}/health`;
 export const OPA_POLICIES_URL = `${OPA_BASE_URL}/v1/policies`;
 export const OPA_AUDIT_URL = `${OPA_BASE_URL}/v1/data/azure/audit`;
@@ -25,8 +26,10 @@ export const JSON_EXTENSION = ".json";
 export const REGO_CONTENT_TYPE = "text/plain";
 export const JSON_CONTENT_TYPE = "application/json";
 
+export const HTTP_CREATED = 201;
 export const HTTP_BAD_REQUEST = 400;
 export const HTTP_NOT_FOUND = 404;
+export const HTTP_CONFLICT = 409;
 export const HTTP_INTERNAL_SERVER_ERROR = 500;
 export const HTTP_BAD_GATEWAY = 502;
 
@@ -41,3 +44,12 @@ export const SAFE_ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
 
 export const OPA_UNREACHABLE_MESSAGE = `Could not reach OPA at ${OPA_BASE_URL} - is it running?`;
 export const INVALID_ID_MESSAGE = "Id may only contain letters, numbers, dashes and underscores";
+
+export const TRACKED_RESOURCE_TYPES = [
+    "Storage Account",
+    "Function App",
+    "Logic App",
+    "App Service",
+] as const;
+
+export const DEFAULT_UPDATED_BY = "Local workspace";

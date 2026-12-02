@@ -1,3 +1,38 @@
+export type SeverityLevel = "High" | "Medium" | "Low";
+
+export interface PolicyRuleItem {
+    id: string;
+    severity: SeverityLevel;
+    title: string;
+    line: number;
+}
+
+export interface PolicyFileRecord {
+    id: string;
+    fileName: string;
+    packageName: string;
+    filePath: string;
+    appliesTo: string[];
+    appliesToSummary: string;
+    updatedDate: string;
+    updatedBy: string;
+    code: string;
+    rules: PolicyRuleItem[];
+}
+
+export interface PolicyCoverageCard {
+    resourceType: string;
+    ruleCount: number;
+    subtitle: string;
+    hasPolicies: boolean;
+}
+
+export interface PoliciesListResponse {
+    files: PolicyFileRecord[];
+    coverage: PolicyCoverageCard[];
+    opaEndpoint: string;
+}
+
 export interface PolicyFile {
     id: string;
     fileName: string;

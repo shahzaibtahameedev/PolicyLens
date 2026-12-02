@@ -1,6 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject, input, output, signal } from "@angular/core";
 import { RouterLink, RouterLinkActive } from "@angular/router";
-import { OPA_ENDPOINT_LABEL } from "../../core/constants";
 import { OpaStatusService } from "../../core/opa-status.service";
 
 @Component({
@@ -124,13 +123,13 @@ import { OpaStatusService } from "../../core/opa-status.service";
                     <div
                         class="flex items-start gap-2.5"
                         [class.justify-center]="isCollapsed()"
-                        [title]="'OPA connected · ' + opaEndpoint"
+                        [title]="'OPA connected · ' + opaEndpoint()"
                     >
                         <span class="mt-1.5 size-2.5 shrink-0 rounded-full bg-success"></span>
                         @if (!isCollapsed()) {
                             <div class="flex min-w-0 flex-col">
                                 <span class="text-sm font-semibold leading-5 text-ink">OPA connected</span>
-                                <span class="font-mono text-[13px] leading-[18px] text-muted">{{ opaEndpoint }}</span>
+                                <span class="font-mono text-[13px] leading-[18px] text-muted">{{ opaEndpoint() }}</span>
                             </div>
                         }
                     </div>
@@ -138,7 +137,7 @@ import { OpaStatusService } from "../../core/opa-status.service";
                     <div
                         class="flex items-start gap-2.5"
                         [class.justify-center]="isCollapsed()"
-                        [title]="'OPA not reachable · ' + opaEndpoint"
+                        [title]="'OPA not reachable · ' + opaEndpoint()"
                     >
                         <span
                             class="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full bg-error text-[11px] font-semibold leading-4 text-white"
@@ -150,7 +149,7 @@ import { OpaStatusService } from "../../core/opa-status.service";
                                 <span class="text-sm font-semibold leading-5 text-error-text">
                                     OPA not reachable
                                 </span>
-                                <span class="font-mono text-[13px] leading-[18px] text-muted">{{ opaEndpoint }}</span>
+                                <span class="font-mono text-[13px] leading-[18px] text-muted">{{ opaEndpoint() }}</span>
                                 <button
                                     type="button"
                                     (click)="retryConnection()"
@@ -168,7 +167,7 @@ import { OpaStatusService } from "../../core/opa-status.service";
 })
 export class Sidebar {
     readonly opaStatus = inject(OpaStatusService);
-    readonly opaEndpoint = OPA_ENDPOINT_LABEL;
+    readonly opaEndpoint = this.opaStatus.opaEndpoint;
 
     readonly mobileOpen = input<boolean>(false);
     readonly closeMobile = output<void>();

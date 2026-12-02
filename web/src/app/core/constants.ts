@@ -1,3 +1,9 @@
+export const API_BASE_URL = "/api";
+export const HEALTH_URL = `${API_BASE_URL}/health`;
+export const POLICIES_URL = `${API_BASE_URL}/policies`;
+export const POLICY_SYNC_URL = `${API_BASE_URL}/policies/sync`;
+
+export const HEALTH_POLL_INTERVAL_MS = 15000;
 export const TOAST_DURATION_MS = 2800;
 export const OPA_ENDPOINT_LABEL = "localhost:8181";
 
@@ -26,6 +32,7 @@ export const AUDIT_STEP_REVIEW = 3;
 export const MAX_UPLOAD_SIZE_BYTES = 5 * 1024 * 1024;
 export const AUDIT_RUN_STEP_DELAY_MS = 450;
 
-export const RELOAD_OPA_SUCCESS_MESSAGE = "Policies reloaded from OPA at localhost:8181";
+export const RELOAD_OPA_SUCCESS_MESSAGE = "Policies reloaded from OPA";
 export const PDF_DOWNLOAD_MESSAGE = "Downloaded policylens-storage-audit-2026-11-26.pdf";
 export const COPY_SUCCESS_MESSAGE = "Copied to clipboard";
+export const GENERIC_API_ERROR_MESSAGE = "Could not reach the PolicyLens API";

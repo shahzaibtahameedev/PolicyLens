@@ -1,12 +1,23 @@
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { POLICIES_DIR, REGO_EXTENSION, TEST_FILE_SUFFIX } from "./constants.js";
-import type { PolicyFile } from "./types.js";
+import { DEFAULT_UPDATED_BY, POLICIES_DIR, REGO_EXTENSION, TEST_FILE_SUFFIX } from "./constants.js";
+import { extractPackageName, extractResourceTypes, extractRules } from "./policy-parser.js";
+import type { PolicyFile, PolicyFileRecord } from "./types.js";
 
 function buildPolicyFilePath(policyId: string): string {
     const policyFilePath = join(POLICIES_DIR, `${policyId}${REGO_EXTENSION}`);
 
     return policyFilePath;
+}
+
+function formatUpdatedDate(date: Date): string {
+    const formatted = date.toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+    });
+
+    return formatted;
 }
 
 export function readPolicyFileNames(): string[] {
@@ -17,6 +28,8 @@ export function readPolicyFileNames(): string[] {
 
         return isRegoFile && !isTestFile;
     });
+
+    policyFileNames.sort((first, second) => first.localeCompare(second));
 
     return policyFileNames;
 }
@@ -34,6 +47,45 @@ export function readPolicies(): PolicyFile[] {
     }
 
     return policies;
+}
+
+export function buildPolicyRecord(policyId: string): PolicyFileRecord {
+    const fileName = `${policyId}${REGO_EXTENSION}`;
+    const policyFilePath = buildPolicyFilePath(policyId);
+    const code = readFileSync(policyFilePath, "utf8");
+    const stats = statSync(policyFilePath);
+    const packageName = extractPackageName(code);
+    const rules = extractRules(code);
+    const appliesTo = extractResourceTypes(code, fileName);
+    const appliesToSummary = appliesTo.join(", ");
+    const updatedDate = formatUpdatedDate(stats.mtime);
+
+    return {
+        id: policyId,
+        fileName,
+        packageName,
+        filePath: `policies/${fileName}`,
+        appliesTo,
+        appliesToSummary,
+        updatedDate,
+        updatedBy: DEFAULT_UPDATED_BY,
+        code,
+        rules,
+    };
+}
+
+export function readPolicyRecords(): PolicyFileRecord[] {
+    const policyFileNames = readPolicyFileNames();
+    const records: PolicyFileRecord[] = [];
+
+    for (const fileName of policyFileNames) {
+        const policyId = fileName.slice(0, -REGO_EXTENSION.length);
+        const record = buildPolicyRecord(policyId);
+
+        records.push(record);
+    }
+
+    return records;
 }
 
 export function policyFileExists(policyId: string): boolean {

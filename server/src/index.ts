@@ -3,25 +3,47 @@ import { Hono } from "hono";
 import {
     HTTP_BAD_GATEWAY,
     HTTP_BAD_REQUEST,
+    HTTP_CONFLICT,
+    HTTP_CREATED,
     HTTP_INTERNAL_SERVER_ERROR,
     HTTP_NOT_FOUND,
     INVALID_ID_MESSAGE,
+    OPA_ENDPOINT_DISPLAY,
     OPA_UNREACHABLE_MESSAGE,
+    REGO_EXTENSION,
     SERVER_PORT,
+    TEST_FILE_SUFFIX,
 } from "./constants.js";
 import { checkOpaHealth, evaluateAudit, installPolicy } from "./opa-client.js";
-import { policyFileExists, readPolicies, writePolicyFile } from "./policy-files.js";
+import { buildPolicyRecord, policyFileExists, readPolicies, readPolicyRecords, writePolicyFile } from "./policy-files.js";
+import { buildCoverageCards } from "./policy-parser.js";
 import { syncPoliciesToOpa } from "./policy-sync.js";
 import { readResource, readResourceSummaries, readResourceSummary, resourceFileExists } from "./resource-files.js";
 import type { AuditResult } from "./types.js";
 import { isSafeId } from "./validation.js";
 
+interface CreatePolicyRequest {
+    fileName?: string;
+    code?: string;
+}
+
 interface SavePolicyRequest {
+    code?: string;
     text?: string;
 }
 
 interface RunAuditRequest {
     resourceId?: string;
+}
+
+function normalizePolicyId(rawFileName: string): string {
+    const trimmed = rawFileName.trim();
+
+    if (trimmed.endsWith(REGO_EXTENSION)) {
+        return trimmed.slice(0, -REGO_EXTENSION.length);
+    }
+
+    return trimmed;
 }
 
 const app = new Hono();
@@ -33,15 +55,75 @@ app.get("/api/health", async (context) => {
 
     return context.json({
         isOpaReachable,
+        opaEndpoint: OPA_ENDPOINT_DISPLAY,
         policyCount: policies.length,
         resourceCount: resources.length,
     });
 });
 
 app.get("/api/policies", (context) => {
-    const policies = readPolicies();
+    const files = readPolicyRecords();
+    const coverage = buildCoverageCards(files);
 
-    return context.json(policies);
+    return context.json({
+        files,
+        coverage,
+        opaEndpoint: OPA_ENDPOINT_DISPLAY,
+    });
+});
+
+app.post("/api/policies", async (context) => {
+    const requestBody = await context.req.json<CreatePolicyRequest>();
+    const rawFileName = requestBody.fileName;
+    const regoCode = requestBody.code;
+
+    if (typeof rawFileName !== "string" || rawFileName.trim().length === 0) {
+        return context.json({ message: "Request body must include a fileName" }, HTTP_BAD_REQUEST);
+    }
+
+    if (rawFileName.trim().endsWith(TEST_FILE_SUFFIX)) {
+        return context.json({ message: "Test files (*_test.rego) cannot be uploaded here" }, HTTP_BAD_REQUEST);
+    }
+
+    const policyId = normalizePolicyId(rawFileName);
+    const isSafePolicyId = isSafeId(policyId);
+
+    if (!isSafePolicyId) {
+        return context.json({ message: INVALID_ID_MESSAGE }, HTTP_BAD_REQUEST);
+    }
+
+    const alreadyExists = policyFileExists(policyId);
+
+    if (alreadyExists) {
+        return context.json(
+            { message: `Policy "${policyId}${REGO_EXTENSION}" already exists` },
+            HTTP_CONFLICT,
+        );
+    }
+
+    if (typeof regoCode !== "string" || regoCode.trim().length === 0) {
+        return context.json({ message: "Request body must include the Rego code" }, HTTP_BAD_REQUEST);
+    }
+
+    const installResult = await installPolicy(policyId, regoCode);
+
+    if (!installResult.isInstalled) {
+        return context.json(
+            { message: installResult.message, errors: installResult.compileErrors },
+            HTTP_BAD_REQUEST,
+        );
+    }
+
+    writePolicyFile(policyId, regoCode);
+    const createdFile = buildPolicyRecord(policyId);
+
+    return context.json(
+        {
+            file: createdFile,
+            message: installResult.message,
+        },
+        HTTP_CREATED,
+    );
 });
 
 // OPA is the gatekeeper: the file is only written once the module has compiled there,
@@ -61,11 +143,11 @@ app.put("/api/policies/:id", async (context) => {
     }
 
     const requestBody = await context.req.json<SavePolicyRequest>();
-    const regoText = requestBody.text;
+    const regoText = requestBody.code ?? requestBody.text;
     const hasRegoText = typeof regoText === "string";
 
     if (!hasRegoText) {
-        return context.json({ message: "Request body must include the policy text" }, HTTP_BAD_REQUEST);
+        return context.json({ message: "Request body must include the policy code" }, HTTP_BAD_REQUEST);
     }
 
     const installResult = await installPolicy(policyId, regoText);
@@ -78,8 +160,13 @@ app.put("/api/policies/:id", async (context) => {
     }
 
     writePolicyFile(policyId, regoText);
+    const updatedFile = buildPolicyRecord(policyId);
 
-    return context.json({ id: policyId, message: installResult.message });
+    return context.json({
+        id: policyId,
+        file: updatedFile,
+        message: installResult.message,
+    });
 });
 
 app.post("/api/policies/sync", async (context) => {

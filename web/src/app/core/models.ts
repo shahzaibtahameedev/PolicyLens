@@ -14,6 +14,58 @@ export interface EditorMarker {
     message: string;
 }
 
+export interface HealthStatusResponse {
+    isOpaReachable: boolean;
+    opaEndpoint: string;
+    policyCount: number;
+    resourceCount: number;
+}
+
+export interface OpaErrorLocation {
+    file?: string;
+    row: number;
+    col: number;
+}
+
+export interface OpaCompileError {
+    code: string;
+    message: string;
+    location?: OpaErrorLocation;
+}
+
+export interface ApiErrorBody {
+    message?: string;
+    errors?: OpaCompileError[];
+}
+
+export interface ApiFailure {
+    message: string;
+    compileErrors: OpaCompileError[];
+}
+
+export interface PoliciesListResponse {
+    files: PolicyFileRecord[];
+    coverage: PolicyCoverageCard[];
+    opaEndpoint: string;
+}
+
+export interface PolicyMutationResponse {
+    file: PolicyFileRecord;
+    message: string;
+}
+
+export interface PolicySyncFailure {
+    id: string;
+    message: string;
+    compileErrors: OpaCompileError[];
+}
+
+export interface PolicySyncResult {
+    installedIds: string[];
+    removedIds: string[];
+    failedPolicies: PolicySyncFailure[];
+}
+
 export interface PolicyFailureStat {
     id: string;
     title: string;

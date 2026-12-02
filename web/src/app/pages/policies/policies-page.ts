@@ -8,15 +8,11 @@ import {
     viewChild,
 } from "@angular/core";
 import { ActivatedRoute, RouterLink } from "@angular/router";
-import {
-    COPY_SUCCESS_MESSAGE,
-    OPA_ENDPOINT_LABEL,
-    REGO_LANGUAGE_ID,
-    RELOAD_OPA_SUCCESS_MESSAGE,
-} from "../../core/constants";
-import { POLICY_COVERAGE_CARDS } from "../../core/mock-data";
+import { readApiFailure } from "../../core/api-errors";
+import { COPY_SUCCESS_MESSAGE, REGO_LANGUAGE_ID, RELOAD_OPA_SUCCESS_MESSAGE } from "../../core/constants";
 import type { EditorMarker, PolicyFileRecord, PolicyRuleItem, RegoValidationError } from "../../core/models";
 import { NotificationService } from "../../core/notification.service";
+import { OpaStatusService } from "../../core/opa-status.service";
 import { PolicyStoreService } from "../../core/policy-store.service";
 import { CodeEditor, type CursorPosition } from "../../shared/code-editor/code-editor";
 import { SeverityBadge } from "../../shared/severity-badge/severity-badge";
@@ -46,7 +42,7 @@ interface PendingLeaveAction {
                     <h1 class="text-2xl font-semibold leading-8 text-ink">Policies</h1>
                     <p class="mt-0.5 text-[13px] leading-[18px] text-muted">
                         Rego files loaded in Open Policy Agent at
-                        <span class="font-mono">{{ opaEndpoint }}</span>
+                        <span class="font-mono">{{ opaEndpoint() }}</span>
                     </p>
                 </div>
 
@@ -67,14 +63,33 @@ interface PendingLeaveAction {
                     <button
                         type="button"
                         (click)="reloadFromOpa()"
-                        class="flex h-9 cursor-pointer items-center gap-2 rounded-xs px-2.5 text-sm text-ink hover:bg-surface-hover"
+                        [disabled]="isSyncing()"
+                        class="flex h-9 cursor-pointer items-center gap-2 rounded-xs px-2.5 text-sm text-ink hover:bg-surface-hover disabled:opacity-50"
                     >
                         <span class="text-primary">↻</span>
-                        <span>Reload from OPA</span>
+                        <span>{{ isSyncing() ? "Reloading..." : "Reload from OPA" }}</span>
                     </button>
                 </div>
 
                 <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-7 py-5">
+                    @if (loadErrorMessage()) {
+                        <div class="flex shrink-0 items-center gap-3 rounded bg-error-tint px-4 py-2.5 text-sm">
+                            <span
+                                class="flex size-[18px] shrink-0 items-center justify-center rounded-full bg-error text-[11px] leading-[18px] text-white"
+                            >
+                                ✕
+                            </span>
+                            <span>{{ loadErrorMessage() }}</span>
+                            <button
+                                type="button"
+                                (click)="retryLoad()"
+                                class="ml-auto cursor-pointer font-semibold text-link hover:text-link-hover"
+                            >
+                                Retry
+                            </button>
+                        </div>
+                    }
+
                     <div class="flex flex-wrap items-center gap-2.5">
                         <div
                             class="flex h-9 w-[300px] items-center gap-2 rounded-xs border border-border border-b-border-accessible bg-surface px-3 focus-within:border-b-2 focus-within:border-b-primary"
@@ -124,46 +139,50 @@ interface PendingLeaveAction {
                             <span></span>
                         </div>
 
-                        @for (file of filteredFiles(); track file.id) {
-                            <div
-                                (click)="openPolicyFile(file.id)"
-                                class="grid min-h-[54px] cursor-pointer grid-cols-[210px_280px_80px_minmax(0,1fr)_230px_90px] items-center gap-3 border-b border-hairline px-5 py-2 text-sm transition last:border-b-0 hover:bg-surface-hover"
-                            >
-                                <span class="font-semibold text-link">{{ file.fileName }}</span>
-                                <span class="truncate font-mono text-[13px] text-body">{{ file.packageName }}</span>
-                                <span>{{ file.rules.length }}</span>
-                                <span class="flex flex-wrap gap-1.5">
-                                    @for (typeTag of file.appliesTo; track typeTag) {
-                                        <span
-                                            class="flex h-7 items-center rounded-full bg-surface-soft px-3 text-[13px]"
-                                        >
-                                            {{ typeTag }}
-                                        </span>
-                                    }
-                                </span>
-                                <span class="flex flex-col">
-                                    <span>{{ file.updatedDate }}</span>
-                                    <span class="text-[13px] leading-[18px] text-muted">{{ file.updatedBy }}</span>
-                                </span>
-                                <button
-                                    type="button"
-                                    (click)="openPolicyFile(file.id); $event.stopPropagation()"
-                                    class="h-8 cursor-pointer rounded-xs border border-border bg-surface px-3.5 text-sm font-semibold text-ink hover:bg-surface-hover"
+                        @if (isLoading() && policyFiles().length === 0) {
+                            <div class="px-6 py-9 text-center text-sm text-muted">Loading policies from server…</div>
+                        } @else {
+                            @for (file of filteredFiles(); track file.id) {
+                                <div
+                                    (click)="openPolicyFile(file.id)"
+                                    class="grid min-h-[54px] cursor-pointer grid-cols-[210px_280px_80px_minmax(0,1fr)_230px_90px] items-center gap-3 border-b border-hairline px-5 py-2 text-sm transition last:border-b-0 hover:bg-surface-hover"
                                 >
-                                    View
-                                </button>
-                            </div>
-                        } @empty {
-                            <div class="px-6 py-9 text-center text-sm text-muted">
-                                No policy files match your filter.
-                            </div>
+                                    <span class="font-semibold text-link">{{ file.fileName }}</span>
+                                    <span class="truncate font-mono text-[13px] text-body">{{ file.packageName }}</span>
+                                    <span>{{ file.rules.length }}</span>
+                                    <span class="flex flex-wrap gap-1.5">
+                                        @for (typeTag of file.appliesTo; track typeTag) {
+                                            <span
+                                                class="flex h-7 items-center rounded-full bg-surface-soft px-3 text-[13px]"
+                                            >
+                                                {{ typeTag }}
+                                            </span>
+                                        }
+                                    </span>
+                                    <span class="flex flex-col">
+                                        <span>{{ file.updatedDate }}</span>
+                                        <span class="text-[13px] leading-[18px] text-muted">{{ file.updatedBy }}</span>
+                                    </span>
+                                    <button
+                                        type="button"
+                                        (click)="openPolicyFile(file.id); $event.stopPropagation()"
+                                        class="h-8 cursor-pointer rounded-xs border border-border bg-surface px-3.5 text-sm font-semibold text-ink hover:bg-surface-hover"
+                                    >
+                                        View
+                                    </button>
+                                </div>
+                            } @empty {
+                                <div class="px-6 py-9 text-center text-sm text-muted">
+                                    No policy files match your filter.
+                                </div>
+                            }
                         }
                     </div>
 
                     <div class="mt-2 text-base font-semibold text-ink">Coverage by resource type</div>
 
                     <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                        @for (card of coverageCards; track card.resourceType) {
+                        @for (card of coverageCards(); track card.resourceType) {
                             @if (card.hasPolicies) {
                                 <div class="rounded border border-hairline bg-surface px-5 py-4">
                                     <div class="text-[13px] leading-[18px] text-muted">{{ card.resourceType }}</div>
@@ -271,10 +290,11 @@ interface PendingLeaveAction {
                             <button
                                 type="button"
                                 (click)="reloadFromOpa()"
-                                class="flex h-9 cursor-pointer items-center gap-2 rounded-xs px-2.5 text-sm text-ink hover:bg-surface-hover"
+                                [disabled]="isSyncing()"
+                                class="flex h-9 cursor-pointer items-center gap-2 rounded-xs px-2.5 text-sm text-ink hover:bg-surface-hover disabled:opacity-50"
                             >
                                 <span class="text-primary">↻</span>
-                                <span>Reload from OPA</span>
+                                <span>{{ isSyncing() ? "Reloading..." : "Reload from OPA" }}</span>
                             </button>
                         </div>
                     } @else {
@@ -282,13 +302,15 @@ interface PendingLeaveAction {
                             <button
                                 type="button"
                                 (click)="savePolicy()"
-                                class="h-8 cursor-pointer rounded-xs bg-primary px-4 text-sm font-semibold text-on-primary hover:bg-primary-hover"
+                                [disabled]="isSaving()"
+                                class="h-8 cursor-pointer rounded-xs bg-primary px-4 text-sm font-semibold text-on-primary hover:bg-primary-hover disabled:opacity-50"
                             >
-                                Save
+                                {{ isSaving() ? "Validating..." : "Save" }}
                             </button>
                             <button
                                 type="button"
                                 (click)="cancelEditing()"
+                                [disabled]="isSaving()"
                                 class="h-8 cursor-pointer rounded-xs border border-border bg-surface px-4 text-sm font-semibold text-ink hover:bg-surface-hover"
                             >
                                 Cancel
@@ -320,6 +342,15 @@ interface PendingLeaveAction {
                             >
                                 Go to line {{ error.line }}
                             </button>
+                        </div>
+                    } @else if (saveErrorMessage()) {
+                        <div class="flex shrink-0 items-center gap-3 rounded bg-error-tint px-4 py-2.5 text-sm">
+                            <span
+                                class="flex size-[18px] shrink-0 items-center justify-center rounded-full bg-error text-[11px] leading-[18px] text-white"
+                            >
+                                ✕
+                            </span>
+                            <span>{{ saveErrorMessage() }}</span>
                         </div>
                     }
 
@@ -462,30 +493,41 @@ interface PendingLeaveAction {
 })
 export class PoliciesPage {
     private readonly policyStore = inject(PolicyStoreService);
+    private readonly opaStatus = inject(OpaStatusService);
     private readonly notifications = inject(NotificationService);
     private readonly route = inject(ActivatedRoute);
     private readonly editor = viewChild(CodeEditor);
 
-    readonly opaEndpoint = OPA_ENDPOINT_LABEL;
     readonly regoLanguageId = REGO_LANGUAGE_ID;
-    readonly coverageCards = POLICY_COVERAGE_CARDS;
     readonly policyFiles = this.policyStore.policyFiles;
+    readonly coverageCards = this.policyStore.coverageCards;
+    readonly opaEndpoint = this.policyStore.opaEndpoint;
+    readonly isLoading = this.policyStore.isLoading;
+    readonly loadErrorMessage = this.policyStore.loadErrorMessage;
 
     readonly viewMode = signal<PolicyViewMode>("list");
     readonly filterQuery = signal<string>("");
     readonly resourceTypeFilter = signal<string>("All");
 
-    readonly selectedFileId = signal<string>("storage.rego");
+    readonly selectedFileId = signal<string>("");
     readonly draftCode = signal<string>("");
     readonly isEditing = signal(false);
+    readonly isSaving = signal(false);
+    readonly isSyncing = signal(false);
     readonly validationError = signal<RegoValidationError | null>(null);
+    readonly saveErrorMessage = signal<string>("");
     readonly savedNoticeRuleCount = signal<number | null>(null);
-    readonly selectedRuleId = signal<string | null>("05");
-    readonly cursorPosition = signal<CursorPosition>({ line: 23, column: 1 });
+    readonly selectedRuleId = signal<string | null>(null);
+    readonly cursorPosition = signal<CursorPosition>({ line: 1, column: 1 });
     readonly pendingLeaveAction = signal<PendingLeaveAction | null>(null);
 
     readonly selectedFile = computed<PolicyFileRecord | null>(() => {
         const fileId = this.selectedFileId();
+
+        if (!fileId) {
+            return null;
+        }
+
         const found = this.policyStore.findById(fileId);
 
         return found ?? null;
@@ -575,28 +617,19 @@ export class PoliciesPage {
     });
 
     constructor() {
-        const requestedFile = this.route.snapshot.queryParamMap.get("file");
-        const requestedLine = this.route.snapshot.queryParamMap.get("line");
-
-        if (requestedFile) {
-            const matched = this.policyStore.findById(requestedFile);
-
-            if (matched) {
-                this.openPolicyFile(matched.id, requestedLine ? Number(requestedLine) : undefined);
-            }
-        }
+        void this.initializePolicies();
     }
 
     @HostListener("document:keydown", ["$event"])
     handleKeydown(event: KeyboardEvent): void {
         const isSaveShortcut = event.key === "s" && (event.ctrlKey || event.metaKey);
 
-        if (!isSaveShortcut || !this.isEditing()) {
+        if (!isSaveShortcut || !this.isEditing() || this.isSaving()) {
             return;
         }
 
         event.preventDefault();
-        this.savePolicy();
+        void this.savePolicy();
     }
 
     canLeavePage(destinationLabel: string): Promise<boolean> {
@@ -609,6 +642,10 @@ export class PoliciesPage {
         return new Promise<boolean>((resolve) => {
             this.pendingLeaveAction.set({ destinationLabel, resolve });
         });
+    }
+
+    retryLoad(): void {
+        void this.policyStore.loadPolicies();
     }
 
     onFilterInput(event: Event): void {
@@ -634,6 +671,7 @@ export class PoliciesPage {
         this.draftCode.set(file.code);
         this.isEditing.set(false);
         this.validationError.set(null);
+        this.saveErrorMessage.set("");
         this.savedNoticeRuleCount.set(null);
         this.selectedRuleId.set(file.rules[0]?.id ?? null);
         this.viewMode.set("editor");
@@ -660,12 +698,14 @@ export class PoliciesPage {
 
         this.isEditing.set(false);
         this.validationError.set(null);
+        this.saveErrorMessage.set("");
         this.savedNoticeRuleCount.set(null);
         this.viewMode.set("list");
     }
 
     startEditing(): void {
         this.savedNoticeRuleCount.set(null);
+        this.saveErrorMessage.set("");
         this.isEditing.set(true);
     }
 
@@ -678,30 +718,37 @@ export class PoliciesPage {
 
         this.isEditing.set(false);
         this.validationError.set(null);
+        this.saveErrorMessage.set("");
     }
 
-    savePolicy(): boolean {
+    async savePolicy(): Promise<boolean> {
         const file = this.selectedFile();
 
         if (!file) {
             return false;
         }
 
-        const code = this.draftCode();
-        const error = this.policyStore.validateRego(code);
+        this.isSaving.set(true);
+        this.validationError.set(null);
+        this.saveErrorMessage.set("");
+        this.savedNoticeRuleCount.set(null);
 
-        if (error) {
-            this.validationError.set(error);
-            this.savedNoticeRuleCount.set(null);
+        const code = this.draftCode();
+        const outcome = await this.policyStore.savePolicy(file.id, code);
+
+        this.isSaving.set(false);
+
+        if (!outcome.savedFile) {
+            this.validationError.set(outcome.validationError);
+            this.saveErrorMessage.set(outcome.failureMessage ?? "Failed to save policy");
 
             return false;
         }
 
-        const updated = this.policyStore.savePolicy(file.id, code);
-
-        this.validationError.set(null);
+        this.draftCode.set(outcome.savedFile.code);
         this.isEditing.set(false);
-        this.savedNoticeRuleCount.set(updated?.rules.length ?? file.rules.length);
+        this.savedNoticeRuleCount.set(outcome.savedFile.rules.length);
+        void this.opaStatus.refreshHealth();
 
         return true;
     }
@@ -723,8 +770,38 @@ export class PoliciesPage {
         this.cursorPosition.set(position);
     }
 
-    reloadFromOpa(): void {
-        this.notifications.showSuccess(RELOAD_OPA_SUCCESS_MESSAGE);
+    async reloadFromOpa(): Promise<void> {
+        this.isSyncing.set(true);
+
+        try {
+            const syncResult = await this.policyStore.syncPolicies();
+
+            this.isSyncing.set(false);
+            void this.opaStatus.refreshHealth();
+
+            const hasFailures = syncResult.failedPolicies.length > 0;
+
+            if (hasFailures) {
+                const failedIds = syncResult.failedPolicies.map((failure) => failure.id).join(", ");
+
+                this.notifications.showError(`These policies did not compile: ${failedIds}`);
+
+                return;
+            }
+
+            const currentFile = this.selectedFile();
+
+            if (currentFile && !this.isEditing()) {
+                this.draftCode.set(currentFile.code);
+            }
+
+            this.notifications.showSuccess(RELOAD_OPA_SUCCESS_MESSAGE);
+        } catch (error) {
+            const failure = readApiFailure(error);
+
+            this.isSyncing.set(false);
+            this.notifications.showError(failure.message);
+        }
     }
 
     async copyPolicyCode(file: PolicyFileRecord): Promise<void> {
@@ -756,11 +833,20 @@ export class PoliciesPage {
         }
 
         const code = await file.text();
-        const created = this.policyStore.addUploadedPolicy(file.name, code);
 
         input.value = "";
-        this.notifications.showSuccess(`Uploaded ${created.fileName}`);
-        this.openPolicyFile(created.id);
+
+        const outcome = await this.policyStore.createPolicy(file.name, code);
+
+        if (!outcome.savedFile) {
+            this.notifications.showError(outcome.failureMessage ?? `Could not upload ${file.name}`);
+
+            return;
+        }
+
+        void this.opaStatus.refreshHealth();
+        this.notifications.showSuccess(`Uploaded ${outcome.savedFile.fileName}`);
+        this.openPolicyFile(outcome.savedFile.id);
     }
 
     resolvePendingLeave(allowLeave: boolean): void {
@@ -779,11 +865,12 @@ export class PoliciesPage {
 
         this.isEditing.set(false);
         this.validationError.set(null);
+        this.saveErrorMessage.set("");
         this.resolvePendingLeave(true);
     }
 
-    saveAndLeave(): void {
-        const saved = this.savePolicy();
+    async saveAndLeave(): Promise<void> {
+        const saved = await this.savePolicy();
 
         if (!saved) {
             this.resolvePendingLeave(false);
@@ -816,5 +903,20 @@ export class PoliciesPage {
         }
 
         return "Read-only";
+    }
+
+    private async initializePolicies(): Promise<void> {
+        await this.policyStore.loadPolicies();
+
+        const requestedFile = this.route.snapshot.queryParamMap.get("file");
+        const requestedLine = this.route.snapshot.queryParamMap.get("line");
+
+        if (requestedFile) {
+            const matched = this.policyStore.findById(requestedFile);
+
+            if (matched) {
+                this.openPolicyFile(matched.id, requestedLine ? Number(requestedLine) : undefined);
+            }
+        }
     }
 }
