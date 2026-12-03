@@ -138,6 +138,19 @@ export interface ResourceTypeOption {
     policies: AuditPolicyRule[];
 }
 
+export interface ResourceTypesResponse {
+    resourceTypes: ResourceTypeOption[];
+}
+
+export interface WorkspaceResourceSummary {
+    id: string;
+    fileName: string;
+    name: string;
+    type: string;
+    location: string;
+    tags: Record<string, string>;
+}
+
 export interface UploadedResourceFile {
     id: string;
     fileName: string;
@@ -147,6 +160,7 @@ export interface UploadedResourceFile {
     sizeLabel: string;
     isMatchingType: boolean;
     mismatchReason?: string;
+    rawResources?: Record<string, unknown>[];
 }
 
 export interface AzureAccountInfo {
@@ -170,6 +184,12 @@ export interface AzureResourceRow {
     location: string;
     lastModified: string;
     selected: boolean;
+}
+
+export interface AzureResourcesResponse {
+    account: AzureAccountInfo;
+    subscriptions: AzureSubscriptionOption[];
+    resources: AzureResourceRow[];
 }
 
 export interface AuditRunProgressRow {
@@ -210,6 +230,26 @@ export interface PdfResourceSummaryRow {
     medium: number;
     low: number;
     isCompliant: boolean;
+}
+
+export interface AuditRunRecord {
+    id: string;
+    timestampLabel: string;
+    evaluatedAt: string;
+    resourceTypeId: string;
+    resourceTypeName: string;
+    source: AuditSourceType;
+    sourceLabel: string;
+    policyCount: number;
+    totalChecks: number;
+    resourceCount: number;
+    resources: PdfResourceSummaryRow[];
+    findings: AuditFinding[];
+    evaluationMs: number;
+}
+
+export interface AuditRunResponse {
+    run: AuditRunRecord;
 }
 
 export interface PolicyRuleItem {

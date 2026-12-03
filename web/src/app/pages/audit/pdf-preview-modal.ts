@@ -1,6 +1,11 @@
 import { ChangeDetectionStrategy, Component, computed, input, output, signal } from "@angular/core";
 import type { AuditFinding, PdfResourceSummaryRow } from "../../core/models";
 
+export interface PdfExportSelection {
+    includeAiJudgmentCalls: boolean;
+    includeRecommendedFixes: boolean;
+}
+
 @Component({
     selector: "pl-pdf-preview-modal",
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -17,7 +22,7 @@ import type { AuditFinding, PdfResourceSummaryRow } from "../../core/models";
                     <div>
                         <h2 class="text-2xl font-semibold leading-8 text-ink">Export PDF</h2>
                         <p class="text-[13px] leading-[18px] text-muted">
-                            Preview · policylens-storage-audit-2026-11-26.pdf · 3 pages · A4
+                            Preview · {{ fileName() }} · A4
                         </p>
                     </div>
                     <button
@@ -43,7 +48,7 @@ import type { AuditFinding, PdfResourceSummaryRow } from "../../core/models";
                                 </span>
                                 <span class="text-xs font-semibold">PolicyLens</span>
                             </div>
-                            <span class="text-muted">Nov 26, 2026</span>
+                            <span class="text-muted">{{ timestampLabel() }}</span>
                         </div>
 
                         <div class="mt-10 text-xs text-muted">Compliance audit report</div>
@@ -51,13 +56,15 @@ import type { AuditFinding, PdfResourceSummaryRow } from "../../core/models";
                             {{ resourceTypeName() }} audit
                         </div>
                         <div class="mt-1.5 text-muted">
-                            Run Nov 26, 2026 at 09:42 · Source: {{ sourceLabel() }} · Prepared by Maya Kessler
+                            Run {{ timestampLabel() }} · Source: {{ sourceLabel() }} · OPA localhost:8181
                         </div>
 
                         <div class="mt-6 grid grid-cols-[1.2fr_1fr_1fr_1fr] rounded-xs border border-hairline">
                             <div class="p-3">
                                 <div class="text-muted">Compliant</div>
-                                <div class="font-metric text-[22px] font-semibold leading-7">1 of 4</div>
+                                <div class="font-metric text-[22px] font-semibold leading-7">
+                                    {{ compliantCount() }} of {{ resourceRows().length }}
+                                </div>
                             </div>
                             <div class="border-l border-hairline p-3">
                                 <div class="text-error-text">◆ High</div>
@@ -97,9 +104,9 @@ import type { AuditFinding, PdfResourceSummaryRow } from "../../core/models";
 
                         <div class="mt-5 text-xs font-semibold">Policies evaluated</div>
                         <p class="mt-1 text-body">
-                            storage.rego (6 rules), tagging.rego (1 rule) · OPA at localhost:8181
+                            {{ policyCount() }} rules active · OPA at localhost:8181
                             @if (includeAiJudgmentCalls()) {
-                                · Includes 1 AI judgment call (72% confidence), marked in findings.
+                                · Includes AI judgment calls marked in findings.
                             }
                             @if (includeRecommendedFixes()) {
                                 · Includes CLI remediation steps.
@@ -108,7 +115,7 @@ import type { AuditFinding, PdfResourceSummaryRow } from "../../core/models";
 
                         <div class="mt-auto flex justify-between border-t border-hairline pt-2.5 text-muted">
                             <span>PolicyLens · {{ resourceTypeName() }} audit</span>
-                            <span>1 / 3</span>
+                            <span>1 / 2</span>
                         </div>
                     </article>
 
@@ -143,7 +150,7 @@ import type { AuditFinding, PdfResourceSummaryRow } from "../../core/models";
                             <span>Medium · {{ mediumFindings().length }}</span>
                         </div>
 
-                        @for (item of mediumFindings().slice(0, 2); track item.id) {
+                        @for (item of mediumFindings().slice(0, 3); track item.id) {
                             <div class="border-b border-hairline py-1.5">
                                 <div class="font-semibold">
                                     <span class="font-mono text-muted">{{ item.policyId }}</span>
@@ -155,7 +162,7 @@ import type { AuditFinding, PdfResourceSummaryRow } from "../../core/models";
 
                         <div class="mt-auto flex justify-between border-t border-hairline pt-2.5 text-muted">
                             <span>PolicyLens · {{ resourceTypeName() }} audit</span>
-                            <span>2 / 3</span>
+                            <span>2 / 2</span>
                         </div>
                     </article>
                 </div>
@@ -211,10 +218,11 @@ import type { AuditFinding, PdfResourceSummaryRow } from "../../core/models";
                         </button>
                         <button
                             type="button"
-                            (click)="downloadPdf.emit()"
-                            class="h-9 cursor-pointer rounded-xs bg-primary px-5 text-sm font-semibold text-on-primary hover:bg-primary-hover"
+                            (click)="triggerDownload()"
+                            [disabled]="isExporting()"
+                            class="h-9 cursor-pointer rounded-xs bg-primary px-5 text-sm font-semibold text-on-primary hover:bg-primary-hover disabled:opacity-50"
                         >
-                            ↓ Download PDF
+                            {{ isExporting() ? "Generating PDF..." : "↓ Download PDF" }}
                         </button>
                     </div>
                 </div>
@@ -225,25 +233,29 @@ import type { AuditFinding, PdfResourceSummaryRow } from "../../core/models";
 export class PdfPreviewModal {
     readonly resourceTypeName = input.required<string>();
     readonly sourceLabel = input.required<string>();
+    readonly timestampLabel = input.required<string>();
+    readonly policyCount = input.required<number>();
+    readonly fileName = input.required<string>();
     readonly resourceRows = input.required<PdfResourceSummaryRow[]>();
     readonly findings = input.required<AuditFinding[]>();
+    readonly isExporting = input<boolean>(false);
 
     readonly closeModal = output<void>();
-    readonly downloadPdf = output<void>();
+    readonly downloadPdf = output<PdfExportSelection>();
 
     readonly includeAiJudgmentCalls = signal(true);
     readonly includeRecommendedFixes = signal(true);
 
-    readonly highFindings = computed(() => {
-        const visible = this.visibleFindings();
+    readonly compliantCount = computed(() => {
+        return this.resourceRows().filter((row) => row.isCompliant).length;
+    });
 
-        return visible.filter((item) => item.severity === "High");
+    readonly highFindings = computed(() => {
+        return this.visibleFindings().filter((item) => item.severity === "High");
     });
 
     readonly mediumFindings = computed(() => {
-        const visible = this.visibleFindings();
-
-        return visible.filter((item) => item.severity === "Medium");
+        return this.visibleFindings().filter((item) => item.severity === "Medium");
     });
 
     readonly highCount = computed(() => this.highFindings().length);
@@ -251,14 +263,11 @@ export class PdfPreviewModal {
     readonly mediumCount = computed(() => this.mediumFindings().length);
 
     readonly lowCount = computed(() => {
-        const visible = this.visibleFindings();
-        const lowItems = visible.filter((item) => item.severity === "Low");
-
-        return lowItems.length;
+        return this.visibleFindings().filter((item) => item.severity === "Low").length;
     });
 
     private readonly visibleFindings = computed(() => {
-        const allFindings = this.findings();
+        const allFindings = this.findings().filter((item) => item.aiDecision !== "accepted");
         const includeAi = this.includeAiJudgmentCalls();
 
         if (includeAi) {
@@ -274,5 +283,12 @@ export class PdfPreviewModal {
 
     toggleFixesOption(): void {
         this.includeRecommendedFixes.update((current) => !current);
+    }
+
+    triggerDownload(): void {
+        this.downloadPdf.emit({
+            includeAiJudgmentCalls: this.includeAiJudgmentCalls(),
+            includeRecommendedFixes: this.includeRecommendedFixes(),
+        });
     }
 }

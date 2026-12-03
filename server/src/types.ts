@@ -1,5 +1,9 @@
 export type SeverityLevel = "High" | "Medium" | "Low";
 
+export type AuditSourceType = "Upload" | "Azure";
+
+export type AiDecision = "pending" | "accepted" | "kept";
+
 export interface PolicyRuleItem {
     id: string;
     severity: SeverityLevel;
@@ -103,4 +107,95 @@ export interface AuditResult {
     violations: Violation[];
     evaluationMs: number;
     evaluatedAt: string;
+}
+
+export interface AuditPolicyRule {
+    id: string;
+    title: string;
+    severity: SeverityLevel;
+    fileName: string;
+}
+
+export interface ResourceTypeOption {
+    id: string;
+    shortCode: string;
+    name: string;
+    azureType: string;
+    policyCount: number;
+    policyFilesLabel: string;
+    isEnabled: boolean;
+    policies: AuditPolicyRule[];
+}
+
+export interface AzureAccountInfo {
+    initials: string;
+    displayName: string;
+    email: string;
+    directoryName: string;
+    roleLabel: string;
+}
+
+export interface AzureSubscriptionOption {
+    id: string;
+    name: string;
+    shortId: string;
+}
+
+export interface AzureResourceRow {
+    id: string;
+    name: string;
+    resourceGroup: string;
+    location: string;
+    lastModified: string;
+    selected: boolean;
+}
+
+export interface AuditFinding {
+    id: string;
+    policyId: string;
+    policyTitle: string;
+    severity: SeverityLevel;
+    resourceName: string;
+    resourceType: string;
+    resourceGroup: string;
+    reason: string;
+    explanation: string;
+    fieldChecked: string;
+    ruleDescription: string;
+    actualJson: string;
+    expectedJson: string;
+    fixSummary: string;
+    fixCommand: string;
+    regoFilePath: string;
+    regoFileName: string;
+    regoLineStart: number;
+    regoLineEnd: number;
+    isAiJudgmentCall: boolean;
+    aiConfidencePercent?: number;
+    aiNote?: string;
+    aiDecision: AiDecision;
+}
+
+export interface AuditResourceSummary {
+    name: string;
+    high: number;
+    medium: number;
+    low: number;
+    isCompliant: boolean;
+}
+
+export interface AuditRunRecord {
+    id: string;
+    timestampLabel: string;
+    evaluatedAt: string;
+    resourceTypeId: string;
+    resourceTypeName: string;
+    source: AuditSourceType;
+    sourceLabel: string;
+    policyCount: number;
+    totalChecks: number;
+    resourceCount: number;
+    resources: AuditResourceSummary[];
+    findings: AuditFinding[];
+    evaluationMs: number;
 }

@@ -1,44 +1,37 @@
-import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, signal } from "@angular/core";
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from "@angular/core";
 import { ActivatedRoute, Router, RouterLink } from "@angular/router";
+import { readApiFailure } from "../../core/api-errors";
+import { AuditStoreService } from "../../core/audit-store.service";
 import {
-    AUDIT_RUN_STEP_DELAY_MS,
     AUDIT_STEP_RESOURCES,
     AUDIT_STEP_REVIEW,
     AUDIT_STEP_TYPE,
     COPY_SUCCESS_MESSAGE,
     MAX_UPLOAD_SIZE_BYTES,
-    PDF_DOWNLOAD_MESSAGE,
     SEVERITY_ORDER,
 } from "../../core/constants";
-import {
-    AZURE_ACCOUNT,
-    AZURE_SUBSCRIPTIONS,
-    INITIAL_AUDIT_FINDINGS,
-    INITIAL_AZURE_RESOURCES,
-    INITIAL_UPLOADED_FILES,
-    MOCK_RUNNING_PROGRESS_ROWS,
-    PDF_RESOURCE_SUMMARIES,
-    RESOURCE_TYPE_OPTIONS,
-} from "../../core/mock-data";
 import type {
     AiDecision,
     AuditFinding,
     AuditRunProgressRow,
+    AuditRunRecord,
+    AzureAccountInfo,
     AzureResourceRow,
+    AzureSubscriptionOption,
     ResourceTypeOption,
     SeverityLevel,
     UploadedResourceFile,
 } from "../../core/models";
 import { NotificationService } from "../../core/notification.service";
+import { OpaStatusService } from "../../core/opa-status.service";
 import { SeverityBadge } from "../../shared/severity-badge/severity-badge";
 import { FindingDrawer } from "./finding-drawer";
-import { PdfPreviewModal } from "./pdf-preview-modal";
+import { PdfPreviewModal, type PdfExportSelection } from "./pdf-preview-modal";
 
 type ResourceInputTab = "upload" | "azure";
-type ReviewViewState = "running" | "results";
+type ReviewViewState = "running" | "results" | "error";
 type SeverityFilter = "All" | SeverityLevel;
 
-const DEFAULT_AUDIT_TIMESTAMP = "Nov 26, 2026 09:42";
 const BYTES_PER_KB = 1024;
 
 @Component({
@@ -59,7 +52,7 @@ const BYTES_PER_KB = 1024;
                 </button>
                 <span>›</span>
                 @if (currentStep() === stepReview) {
-                    <span>{{ selectedType().name }} · {{ auditTimestamp }}</span>
+                    <span>{{ selectedType().name }} · {{ activeRun()?.timestampLabel ?? "Current run" }}</span>
                 } @else {
                     <span>New audit</span>
                 }
@@ -89,7 +82,7 @@ const BYTES_PER_KB = 1024;
                                 Running…
                             </button>
                         </div>
-                    } @else {
+                    } @else if (reviewState() === "results") {
                         <div class="flex gap-2.5">
                             <button
                                 type="button"
@@ -203,6 +196,24 @@ const BYTES_PER_KB = 1024;
 
             @if (currentStep() === stepType) {
                 <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-7 py-6">
+                    @if (stepOneErrorMessage()) {
+                        <div class="flex shrink-0 items-center gap-3 rounded bg-error-tint px-4 py-2.5 text-sm">
+                            <span
+                                class="flex size-[18px] shrink-0 items-center justify-center rounded-full bg-error text-[11px] leading-[18px] text-white"
+                            >
+                                ✕
+                            </span>
+                            <span>{{ stepOneErrorMessage() }}</span>
+                            <button
+                                type="button"
+                                (click)="loadInitialCatalog()"
+                                class="ml-auto cursor-pointer font-semibold text-link hover:text-link-hover"
+                            >
+                                Retry
+                            </button>
+                        </div>
+                    }
+
                     <div>
                         <h2 class="text-lg font-semibold leading-6 text-ink">Choose a resource type</h2>
                         <p class="mt-0.5 text-[13px] leading-[18px] text-muted">
@@ -211,7 +222,7 @@ const BYTES_PER_KB = 1024;
                     </div>
 
                     <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                        @for (option of resourceTypeOptions; track option.id) {
+                        @for (option of resourceTypeOptions(); track option.id) {
                             @if (option.isEnabled) {
                                 <button
                                     type="button"
@@ -310,6 +321,10 @@ const BYTES_PER_KB = 1024;
                                 </span>
                                 <span class="font-mono text-[13px] text-body">{{ policy.fileName }}</span>
                             </div>
+                        } @empty {
+                            <div class="px-5 py-6 text-center text-sm text-muted">
+                                {{ isLoadingTypes() ? "Loading resource types from server…" : "No policies loaded." }}
+                            </div>
                         }
                     </div>
                 </div>
@@ -325,7 +340,8 @@ const BYTES_PER_KB = 1024;
                     <button
                         type="button"
                         (click)="goToResourcesStep()"
-                        class="h-9 cursor-pointer rounded-xs bg-primary px-5 text-sm font-semibold text-on-primary hover:bg-primary-hover"
+                        [disabled]="!selectedType().isEnabled"
+                        class="h-9 cursor-pointer rounded-xs bg-primary px-5 text-sm font-semibold text-on-primary hover:bg-primary-hover disabled:cursor-default disabled:bg-surface-disabled disabled:text-disabled-text"
                     >
                         Next: Provide resources ›
                     </button>
@@ -465,34 +481,36 @@ const BYTES_PER_KB = 1024;
                             }
                         </div>
                     } @else {
-                        <div class="flex gap-3">
-                            <div
-                                class="flex flex-1 items-center gap-3.5 rounded border border-hairline bg-surface px-5 py-3.5"
-                            >
-                                <span
-                                    class="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary-tint-strong text-sm font-semibold text-primary"
+                        @if (azureAccount(); as account) {
+                            <div class="flex gap-3">
+                                <div
+                                    class="flex flex-1 items-center gap-3.5 rounded border border-hairline bg-surface px-5 py-3.5"
                                 >
-                                    {{ azureAccount.initials }}
-                                </span>
-                                <div>
-                                    <div class="text-sm font-semibold text-ink">{{ azureAccount.displayName }}</div>
-                                    <div class="text-[13px] leading-[18px] text-muted">
-                                        {{ azureAccount.email }} · {{ azureAccount.directoryName }}
+                                    <span
+                                        class="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary-tint-strong text-sm font-semibold text-primary"
+                                    >
+                                        {{ account.initials }}
+                                    </span>
+                                    <div>
+                                        <div class="text-sm font-semibold text-ink">{{ account.displayName }}</div>
+                                        <div class="text-[13px] leading-[18px] text-muted">
+                                            {{ account.email }} · {{ account.directoryName }}
+                                        </div>
                                     </div>
+                                    <span class="ml-4 flex items-center gap-2 text-[13px] text-ink">
+                                        <span class="size-2 rounded-full bg-success"></span>
+                                        <span>{{ account.roleLabel }}</span>
+                                    </span>
+                                    <button
+                                        type="button"
+                                        (click)="notifySwitchAccount()"
+                                        class="ml-auto cursor-pointer text-sm text-link hover:text-link-hover"
+                                    >
+                                        Switch account
+                                    </button>
                                 </div>
-                                <span class="ml-4 flex items-center gap-2 text-[13px] text-ink">
-                                    <span class="size-2 rounded-full bg-success"></span>
-                                    <span>{{ azureAccount.roleLabel }}</span>
-                                </span>
-                                <button
-                                    type="button"
-                                    (click)="notifySwitchAccount()"
-                                    class="ml-auto cursor-pointer text-sm text-link hover:text-link-hover"
-                                >
-                                    Switch account
-                                </button>
                             </div>
-                        </div>
+                        }
 
                         <div class="flex items-start gap-3 rounded bg-info-tint px-4 py-2.5 text-sm">
                             <span
@@ -518,7 +536,7 @@ const BYTES_PER_KB = 1024;
                                     (change)="onSubscriptionChange($event)"
                                     class="h-9 w-full cursor-pointer appearance-none rounded-xs border border-border border-b-border-accessible bg-surface py-0 pr-8 pl-3 text-sm text-ink focus:border-b-2 focus:border-b-primary"
                                 >
-                                    @for (sub of azureSubscriptions; track sub.id) {
+                                    @for (sub of azureSubscriptions(); track sub.id) {
                                         <option [value]="sub.id">{{ sub.name }} ({{ sub.shortId }})</option>
                                     }
                                 </select>
@@ -533,7 +551,7 @@ const BYTES_PER_KB = 1024;
                         <div class="overflow-hidden rounded border border-hairline bg-surface">
                             <div class="flex items-center gap-3 px-5 pt-3.5 pb-2.5">
                                 <span class="text-sm font-semibold text-ink">
-                                    {{ selectedType().name }}s in {{ selectedSubscription().name }}
+                                    {{ selectedType().name }}s in {{ selectedSubscriptionName() }}
                                 </span>
                                 <div
                                     class="ml-auto flex h-8 w-64 items-center gap-2 rounded-xs border border-border border-b-border-accessible bg-surface px-3 text-[13px] focus-within:border-b-2 focus-within:border-b-primary"
@@ -594,10 +612,14 @@ const BYTES_PER_KB = 1024;
                                     <span>{{ resource.location }}</span>
                                     <span class="text-muted">{{ resource.lastModified }}</span>
                                 </div>
+                            } @empty {
+                                <div class="px-5 py-6 text-center text-sm text-muted">
+                                    No resources in this subscription for {{ selectedType().name }}.
+                                </div>
                             }
 
                             <div class="px-5 py-2.5 text-[13px] text-muted">
-                                Showing {{ filteredAzureResources().length }} storage accounts ·
+                                Showing {{ filteredAzureResources().length }} resources ·
                                 {{ selectedAzureCount() }} selected
                             </div>
                         </div>
@@ -632,8 +654,9 @@ const BYTES_PER_KB = 1024;
                                 <div>
                                     <div class="text-lg font-semibold leading-6 text-ink">Running audit</div>
                                     <div class="mt-0.5 text-[13px] leading-[18px] text-muted">
-                                        {{ readyResourceCount() }} resources × {{ selectedType().policyCount }} policies
-                                        = {{ totalCheckCount() }} checks · Open Policy Agent at localhost:8181
+                                        {{ pendingTargetNames().length }} resources × {{ selectedType().policyCount }}
+                                        policies = {{ pendingTotalChecks() }} checks · Open Policy Agent at
+                                        localhost:8181
                                     </div>
                                 </div>
                                 <span class="font-metric text-[34px] font-semibold leading-10 text-ink">
@@ -646,11 +669,6 @@ const BYTES_PER_KB = 1024;
                                     class="h-full bg-primary transition-all duration-300"
                                     [style.width.%]="runProgressPercent()"
                                 ></div>
-                            </div>
-
-                            <div class="-mt-1.5 text-[13px] leading-[18px] text-muted">
-                                {{ completedCheckCount() }} of {{ totalCheckCount() }} checks complete · Evaluating
-                                {{ currentEvaluatingResource() }}
                             </div>
 
                             <div class="border-t border-hairline">
@@ -674,12 +692,37 @@ const BYTES_PER_KB = 1024;
                             </div>
 
                             <div class="text-[13px] leading-[18px] text-muted">
-                                Findings appear here when the run finishes. AI explanations are added after OPA
-                                evaluation.
+                                Findings appear here when OPA evaluation finishes.
                             </div>
                         </div>
                     </div>
-                } @else {
+                } @else if (reviewState() === "error") {
+                    <div class="flex flex-1 flex-col gap-4 overflow-y-auto px-7 py-6">
+                        <div class="flex max-w-[760px] flex-col gap-3 rounded border border-error-border bg-error-tint p-6">
+                            <div class="flex items-center gap-2.5 text-base font-semibold text-error-text">
+                                <span>✕</span>
+                                <span>Audit failed</span>
+                            </div>
+                            <p class="text-sm text-ink">{{ auditErrorMessage() }}</p>
+                            <div class="mt-2 flex gap-2.5">
+                                <button
+                                    type="button"
+                                    (click)="goToResourcesStep()"
+                                    class="h-9 cursor-pointer rounded-xs border border-border bg-surface px-4 text-sm font-semibold text-ink hover:bg-surface-hover"
+                                >
+                                    ‹ Back to resources
+                                </button>
+                                <button
+                                    type="button"
+                                    (click)="startAuditRun()"
+                                    class="h-9 cursor-pointer rounded-xs bg-primary px-4 text-sm font-semibold text-on-primary hover:bg-primary-hover"
+                                >
+                                    Retry audit
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                } @else if (activeRun(); as run) {
                     <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden px-7 py-5">
                         <div
                             class="grid shrink-0 grid-cols-2 rounded border border-hairline bg-surface shadow-tile lg:grid-cols-[1fr_1.5fr_1fr_1fr_1fr_1.2fr]"
@@ -687,9 +730,11 @@ const BYTES_PER_KB = 1024;
                             <div class="px-5 py-3.5">
                                 <div class="text-[13px] leading-[18px] text-muted">Resources audited</div>
                                 <div class="font-metric text-[32px] font-semibold leading-10 text-ink">
-                                    {{ readyResourceCount() }}
+                                    {{ run.resourceCount }}
                                 </div>
-                                <div class="text-[13px] leading-[18px] text-muted">{{ resultsSourceNote() }}</div>
+                                <div class="text-[13px] leading-[18px] text-muted">
+                                    from {{ run.sourceLabel }} · {{ run.evaluationMs }} ms
+                                </div>
                             </div>
 
                             <div class="border-l border-hairline px-5 py-3.5">
@@ -923,7 +968,11 @@ const BYTES_PER_KB = 1024;
                                     </div>
                                 } @empty {
                                     <div class="px-6 py-10 text-center text-sm text-muted">
-                                        No findings match the current filters.
+                                        @if (run.findings.length === 0) {
+                                            No violations found. All audited resources satisfy every installed policy.
+                                        } @else {
+                                            No findings match the current filters.
+                                        }
                                     </div>
                                 }
                             </div>
@@ -946,14 +995,18 @@ const BYTES_PER_KB = 1024;
                 />
             }
 
-            @if (isPdfModalOpen()) {
+            @if (isPdfModalOpen() && activeRun(); as run) {
                 <pl-pdf-preview-modal
-                    [resourceTypeName]="selectedType().name"
-                    [sourceLabel]="resourceTab() === 'upload' ? 'JSON upload' : 'Azure subscription'"
-                    [resourceRows]="pdfResourceRows"
-                    [findings]="findings()"
+                    [resourceTypeName]="run.resourceTypeName"
+                    [sourceLabel]="run.sourceLabel"
+                    [timestampLabel]="run.timestampLabel"
+                    [policyCount]="run.policyCount"
+                    [fileName]="pdfFileName(run)"
+                    [resourceRows]="run.resources"
+                    [findings]="run.findings"
+                    [isExporting]="isExportingPdf()"
                     (closeModal)="closePdfModal()"
-                    (downloadPdf)="triggerPdfDownload()"
+                    (downloadPdf)="triggerPdfDownload($event)"
                 />
             }
         </div>
@@ -962,34 +1015,36 @@ const BYTES_PER_KB = 1024;
 export class AuditPage {
     private readonly router = inject(Router);
     private readonly route = inject(ActivatedRoute);
+    private readonly auditStore = inject(AuditStoreService);
+    private readonly opaStatus = inject(OpaStatusService);
     private readonly notifications = inject(NotificationService);
-    private readonly destroyRef = inject(DestroyRef);
 
     readonly stepType = AUDIT_STEP_TYPE;
     readonly stepResources = AUDIT_STEP_RESOURCES;
     readonly stepReview = AUDIT_STEP_REVIEW;
-    readonly auditTimestamp = DEFAULT_AUDIT_TIMESTAMP;
-
-    readonly resourceTypeOptions = RESOURCE_TYPE_OPTIONS;
-    readonly azureAccount = AZURE_ACCOUNT;
-    readonly azureSubscriptions = AZURE_SUBSCRIPTIONS;
     readonly severityOptions = SEVERITY_ORDER;
-    readonly pdfResourceRows = PDF_RESOURCE_SUMMARIES;
+
+    readonly isLoadingTypes = signal(false);
+    readonly stepOneErrorMessage = signal<string>("");
+    readonly resourceTypeOptions = signal<ResourceTypeOption[]>([]);
 
     readonly currentStep = signal<number>(AUDIT_STEP_TYPE);
     readonly selectedTypeId = signal<string>("storage");
     readonly resourceTab = signal<ResourceInputTab>("upload");
     readonly isDraggingOver = signal(false);
 
-    readonly uploadedFiles = signal<UploadedResourceFile[]>(INITIAL_UPLOADED_FILES);
-    readonly selectedSubscriptionId = signal<string>(AZURE_SUBSCRIPTIONS[0].id);
+    readonly uploadedFiles = signal<UploadedResourceFile[]>([]);
+    readonly azureAccount = signal<AzureAccountInfo | null>(null);
+    readonly azureSubscriptions = signal<AzureSubscriptionOption[]>([]);
+    readonly selectedSubscriptionId = signal<string>("");
     readonly azureFilterQuery = signal<string>("");
-    readonly azureResources = signal<AzureResourceRow[]>(INITIAL_AZURE_RESOURCES);
+    readonly azureResources = signal<AzureResourceRow[]>([]);
 
-    readonly reviewState = signal<ReviewViewState>("results");
-    readonly runProgressPercent = signal<number>(64);
-    readonly runningRows = signal<AuditRunProgressRow[]>(MOCK_RUNNING_PROGRESS_ROWS);
-    readonly findings = signal<AuditFinding[]>(INITIAL_AUDIT_FINDINGS);
+    readonly reviewState = signal<ReviewViewState>("running");
+    readonly runProgressPercent = signal<number>(45);
+    readonly runningRows = signal<AuditRunProgressRow[]>([]);
+    readonly auditErrorMessage = signal<string>("");
+    readonly activeRun = signal<AuditRunRecord | null>(null);
 
     readonly searchQuery = signal<string>("");
     readonly severityFilter = signal<SeverityFilter>("All");
@@ -999,29 +1054,43 @@ export class AuditPage {
 
     readonly selectedFindingId = signal<string | null>(null);
     readonly isPdfModalOpen = signal(false);
+    readonly isExportingPdf = signal(false);
 
-    private runTimers: number[] = [];
+    private hasAttemptedWorkspaceLoad = false;
+    private isRunCancelled = false;
 
     readonly selectedType = computed<ResourceTypeOption>(() => {
+        const list = this.resourceTypeOptions();
         const typeId = this.selectedTypeId();
-        const found = this.resourceTypeOptions.find((option) => option.id === typeId);
+        const found = list.find((option) => option.id === typeId);
 
         if (found) {
             return found;
         }
 
-        return this.resourceTypeOptions[0];
+        const firstEnabled = list.find((option) => option.isEnabled);
+
+        if (firstEnabled) {
+            return firstEnabled;
+        }
+
+        return {
+            id: "storage",
+            shortCode: "SA",
+            name: "Storage Account",
+            azureType: "Microsoft.Storage/storageAccounts",
+            policyCount: 0,
+            policyFilesLabel: "Loading…",
+            isEnabled: false,
+            policies: [],
+        };
     });
 
-    readonly selectedSubscription = computed(() => {
+    readonly selectedSubscriptionName = computed(() => {
         const subId = this.selectedSubscriptionId();
-        const found = this.azureSubscriptions.find((sub) => sub.id === subId);
+        const found = this.azureSubscriptions().find((sub) => sub.id === subId);
 
-        if (found) {
-            return found;
-        }
-
-        return this.azureSubscriptions[0];
+        return found?.name ?? "Azure subscription";
     });
 
     readonly filteredAzureResources = computed(() => {
@@ -1032,20 +1101,16 @@ export class AuditPage {
             return rows;
         }
 
-        const matched = rows.filter((row) => {
+        return rows.filter((row) => {
             const matchesName = row.name.toLowerCase().includes(query);
             const matchesGroup = row.resourceGroup.toLowerCase().includes(query);
 
             return matchesName || matchesGroup;
         });
-
-        return matched;
     });
 
     readonly selectedAzureCount = computed(() => {
-        const selected = this.azureResources().filter((row) => row.selected);
-
-        return selected.length;
+        return this.azureResources().filter((row) => row.selected).length;
     });
 
     readonly allAzureSelected = computed(() => {
@@ -1054,28 +1119,16 @@ export class AuditPage {
         return rows.length > 0 && rows.every((row) => row.selected);
     });
 
-    readonly readyUploadedCount = computed(() => {
-        const ready = this.uploadedFiles().filter((file) => file.isMatchingType);
+    readonly readyUploadedFiles = computed(() => {
+        return this.uploadedFiles().filter((file) => file.isMatchingType);
+    });
 
-        return ready.length;
+    readonly readyUploadedCount = computed(() => {
+        return this.readyUploadedFiles().length;
     });
 
     readonly mismatchedUploadedCount = computed(() => {
-        const mismatched = this.uploadedFiles().filter((file) => !file.isMatchingType);
-
-        return mismatched.length;
-    });
-
-    readonly readyResourceCount = computed(() => {
-        if (this.resourceTab() === "upload") {
-            const count = this.readyUploadedCount();
-
-            return count > 0 ? count : 4;
-        }
-
-        const azureCount = this.selectedAzureCount();
-
-        return azureCount > 0 ? azureCount : 4;
+        return this.uploadedFiles().filter((file) => !file.isMatchingType).length;
     });
 
     readonly canStartAudit = computed(() => {
@@ -1086,29 +1139,28 @@ export class AuditPage {
         return this.selectedAzureCount() > 0;
     });
 
-    readonly totalCheckCount = computed(() => {
-        return this.readyResourceCount() * this.selectedType().policyCount;
-    });
-
-    readonly completedCheckCount = computed(() => {
-        const ratio = this.runProgressPercent() / 100;
-
-        return Math.round(this.totalCheckCount() * ratio);
-    });
-
-    readonly currentEvaluatingResource = computed(() => {
-        const rows = this.runningRows();
-        const active = rows.find((row) => row.state === "Evaluating");
-
-        if (active) {
-            return active.resourceName;
+    readonly pendingTargetNames = computed(() => {
+        if (this.resourceTab() === "upload") {
+            return this.readyUploadedFiles().map((file) => file.resourceName);
         }
 
-        return rows[rows.length - 1]?.resourceName ?? "resources";
+        return this.azureResources()
+            .filter((row) => row.selected)
+            .map((row) => row.name);
+    });
+
+    readonly pendingTotalChecks = computed(() => {
+        return this.pendingTargetNames().length * this.selectedType().policyCount;
     });
 
     readonly activeFindings = computed(() => {
-        return this.findings().filter((finding) => finding.aiDecision !== "accepted");
+        const run = this.activeRun();
+
+        if (!run) {
+            return [];
+        }
+
+        return run.findings.filter((finding) => finding.aiDecision !== "accepted");
     });
 
     readonly highFindingsCount = computed(() => {
@@ -1124,41 +1176,73 @@ export class AuditPage {
     });
 
     readonly pendingAiCount = computed(() => {
-        return this.findings().filter((finding) => finding.isAiJudgmentCall && finding.aiDecision === "pending").length;
-    });
+        const run = this.activeRun();
 
-    readonly nonCompliantResourceCount = computed(() => {
-        const names = new Set(this.activeFindings().map((finding) => finding.resourceName));
+        if (!run) {
+            return 0;
+        }
 
-        return names.size;
+        return run.findings.filter((finding) => finding.isAiJudgmentCall && finding.aiDecision === "pending").length;
     });
 
     readonly compliantResourceCount = computed(() => {
-        const total = Math.max(this.readyResourceCount(), this.nonCompliantResourceCount());
+        const run = this.activeRun();
 
-        return total - this.nonCompliantResourceCount();
+        if (!run) {
+            return 0;
+        }
+
+        return run.resources.filter((resource) => resource.isCompliant).length;
+    });
+
+    readonly nonCompliantResourceCount = computed(() => {
+        const run = this.activeRun();
+
+        if (!run) {
+            return 0;
+        }
+
+        return run.resources.length - this.compliantResourceCount();
     });
 
     readonly resourceFilterOptions = computed(() => {
-        const names = new Set(this.findings().map((finding) => finding.resourceName));
+        const run = this.activeRun();
+
+        if (!run) {
+            return [];
+        }
+
+        const names = new Set(run.findings.map((finding) => finding.resourceName));
 
         return Array.from(names);
     });
 
     readonly policyFilterOptions = computed(() => {
-        const ids = new Set(this.findings().map((finding) => finding.policyId));
+        const run = this.activeRun();
+
+        if (!run) {
+            return [];
+        }
+
+        const ids = new Set(run.findings.map((finding) => finding.policyId));
 
         return Array.from(ids).sort();
     });
 
     readonly filteredFindings = computed(() => {
+        const run = this.activeRun();
+
+        if (!run) {
+            return [];
+        }
+
         const query = this.searchQuery().trim().toLowerCase();
         const severity = this.severityFilter();
         const resource = this.resourceFilter();
         const policyId = this.policyFilter();
         const aiOnly = this.aiOnlyFilter();
 
-        const matched = this.findings().filter((finding) => {
+        return run.findings.filter((finding) => {
             if (severity !== "All" && finding.severity !== severity) {
                 return false;
             }
@@ -1185,8 +1269,6 @@ export class AuditPage {
 
             return true;
         });
-
-        return matched;
     });
 
     readonly filteredResourceCount = computed(() => {
@@ -1202,9 +1284,7 @@ export class AuditPage {
             return -1;
         }
 
-        const list = this.filteredFindings();
-
-        return list.findIndex((finding) => finding.id === selectedId);
+        return this.filteredFindings().findIndex((finding) => finding.id === selectedId);
     });
 
     readonly activeDrawerFinding = computed(() => {
@@ -1224,7 +1304,15 @@ export class AuditPage {
             return "New audit";
         }
 
-        return this.reviewState() === "running" ? "Run audit" : "Audit results";
+        if (this.reviewState() === "running") {
+            return "Run audit";
+        }
+
+        if (this.reviewState() === "error") {
+            return "Audit failed";
+        }
+
+        return "Audit results";
     });
 
     readonly headerSubtitle = computed(() => {
@@ -1239,9 +1327,13 @@ export class AuditPage {
             return `${type.name} · ${type.policyCount} ${type.policyCount === 1 ? "policy" : "policies"}`;
         }
 
-        const sourceText = this.resourceTab() === "upload" ? "JSON upload" : "Azure subscription";
+        const run = this.activeRun();
 
-        return `${type.name} · ${this.readyResourceCount()} resources from ${sourceText} · ${type.policyCount} policies`;
+        if (run) {
+            return `${run.resourceTypeName} · ${run.resourceCount} resources from ${run.sourceLabel} · ${run.policyCount} policies`;
+        }
+
+        return `${type.name} · ${this.pendingTargetNames().length} resources · ${type.policyCount} policies`;
     });
 
     readonly stepTwoSummaryBadge = computed(() => {
@@ -1251,9 +1343,7 @@ export class AuditPage {
             return `${ready} ${ready === 1 ? "file" : "files"}`;
         }
 
-        const selected = this.selectedAzureCount();
-
-        return `${selected} selected`;
+        return `${this.selectedAzureCount()} selected`;
     });
 
     readonly uploadSummaryText = computed(() => {
@@ -1283,45 +1373,54 @@ export class AuditPage {
         const total = this.azureResources().length;
         const selected = this.selectedAzureCount();
 
-        return `${selected} of ${total} storage accounts selected · read-only access`;
-    });
-
-    readonly resultsSourceNote = computed(() => {
-        if (this.resourceTab() === "upload") {
-            return `from ${this.readyResourceCount()} JSON files`;
-        }
-
-        return `from ${this.selectedSubscription().name}`;
+        return `${selected} of ${total} resources selected · read-only access`;
     });
 
     constructor() {
-        const initialView = this.route.snapshot.queryParamMap.get("view");
+        void this.initializePage();
+    }
 
-        if (initialView === "results") {
-            this.currentStep.set(AUDIT_STEP_REVIEW);
-            this.reviewState.set("results");
+    async loadInitialCatalog(): Promise<void> {
+        this.isLoadingTypes.set(true);
+        this.stepOneErrorMessage.set("");
+
+        try {
+            const types = await this.auditStore.getResourceTypes();
+
+            this.resourceTypeOptions.set(types);
+
+            const currentMatches = types.some((option) => option.id === this.selectedTypeId() && option.isEnabled);
+
+            if (!currentMatches) {
+                const firstEnabled = types.find((option) => option.isEnabled);
+
+                if (firstEnabled) {
+                    this.selectedTypeId.set(firstEnabled.id);
+                }
+            }
+
+            this.isLoadingTypes.set(false);
+        } catch (error) {
+            const failure = readApiFailure(error);
+
+            this.isLoadingTypes.set(false);
+            this.stepOneErrorMessage.set(failure.message);
         }
-
-        this.destroyRef.onDestroy(() => {
-            this.clearRunTimers();
-        });
     }
 
     resetWizard(): void {
-        this.clearRunTimers();
+        this.isRunCancelled = true;
         this.selectedFindingId.set(null);
         this.isPdfModalOpen.set(false);
         this.currentStep.set(AUDIT_STEP_TYPE);
     }
 
     jumpToStep(step: number): void {
-        const canJump = step < this.currentStep();
-
-        if (!canJump) {
+        if (step >= this.currentStep()) {
             return;
         }
 
-        this.clearRunTimers();
+        this.isRunCancelled = true;
         this.selectedFindingId.set(null);
         this.currentStep.set(step);
     }
@@ -1332,18 +1431,32 @@ export class AuditPage {
         }
 
         this.selectedTypeId.set(option.id);
+        this.recheckUploadedFileCompatibility(option);
     }
 
-    goToResourcesStep(): void {
+    async goToResourcesStep(): Promise<void> {
         this.currentStep.set(AUDIT_STEP_RESOURCES);
+
+        if (!this.hasAttemptedWorkspaceLoad) {
+            this.hasAttemptedWorkspaceLoad = true;
+            await this.preloadWorkspaceResources();
+        }
+
+        if (this.resourceTab() === "azure") {
+            await this.loadAzureResources();
+        }
     }
 
     goToTypeStep(): void {
         this.currentStep.set(AUDIT_STEP_TYPE);
     }
 
-    setResourceTab(tab: ResourceInputTab): void {
+    async setResourceTab(tab: ResourceInputTab): Promise<void> {
         this.resourceTab.set(tab);
+
+        if (tab === "azure") {
+            await this.loadAzureResources();
+        }
     }
 
     onDragOver(event: DragEvent): void {
@@ -1381,10 +1494,11 @@ export class AuditPage {
         this.uploadedFiles.update((files) => files.filter((file) => file.id !== fileId));
     }
 
-    onSubscriptionChange(event: Event): void {
+    async onSubscriptionChange(event: Event): Promise<void> {
         const select = event.target as HTMLSelectElement;
 
         this.selectedSubscriptionId.set(select.value);
+        await this.loadAzureResources();
     }
 
     onAzureFilterInput(event: Event): void {
@@ -1431,34 +1545,79 @@ export class AuditPage {
         this.notifications.showSuccess("Account switching will be enabled with Microsoft Entra sign-in");
     }
 
-    startAuditRun(): void {
-        this.clearRunTimers();
+    async startAuditRun(): Promise<void> {
+        this.isRunCancelled = false;
         this.selectedFindingId.set(null);
+        this.auditErrorMessage.set("");
         this.currentStep.set(AUDIT_STEP_REVIEW);
         this.reviewState.set("running");
-        this.runProgressPercent.set(64);
-        this.runningRows.set(MOCK_RUNNING_PROGRESS_ROWS);
+        this.runProgressPercent.set(60);
 
-        const midTimer = window.setTimeout(() => {
-            this.runProgressPercent.set(89);
-            this.runningRows.set([
-                { resourceName: "stgprodassets01", state: "Done", note: "7 of 7 checks · 5 findings" },
-                { resourceName: "stglogsweu01", state: "Done", note: "7 of 7 checks · 3 findings" },
-                { resourceName: "stgbackups02", state: "Done", note: "7 of 7 checks · 4 findings" },
-                { resourceName: "stgarchive03", state: "Evaluating", note: "4 of 7 checks" },
-            ]);
-        }, AUDIT_RUN_STEP_DELAY_MS);
+        const targetNames = this.pendingTargetNames();
+        const initialRows: AuditRunProgressRow[] = targetNames.map((name, index) => ({
+            resourceName: name,
+            state: index === 0 ? "Evaluating" : "Queued",
+            note: index === 0 ? "Evaluating in OPA" : "Waiting",
+        }));
 
-        const doneTimer = window.setTimeout(() => {
+        this.runningRows.set(initialRows);
+
+        try {
+            let run: AuditRunRecord;
+
+            if (this.resourceTab() === "azure") {
+                const selectedIds = this.azureResources()
+                    .filter((row) => row.selected)
+                    .map((row) => row.id);
+
+                run = await this.auditStore.runAudit({
+                    resourceTypeId: this.selectedType().id,
+                    source: "Azure",
+                    sourceLabel: this.selectedSubscriptionName(),
+                    azureResourceIds: selectedIds,
+                });
+            } else {
+                const rawPayloads: Record<string, unknown>[] = [];
+
+                for (const file of this.readyUploadedFiles()) {
+                    const resourcesList = file.rawResources ?? [];
+
+                    for (const resource of resourcesList) {
+                        rawPayloads.push(resource);
+                    }
+                }
+
+                run = await this.auditStore.runAudit({
+                    resourceTypeId: this.selectedType().id,
+                    source: "Upload",
+                    sourceLabel: `${this.readyUploadedCount()} JSON ${this.readyUploadedCount() === 1 ? "file" : "files"}`,
+                    resources: rawPayloads,
+                });
+            }
+
+            if (this.isRunCancelled) {
+                return;
+            }
+
             this.runProgressPercent.set(100);
+            this.activeRun.set(run);
             this.reviewState.set("results");
-        }, AUDIT_RUN_STEP_DELAY_MS * 2);
+            void this.opaStatus.refreshHealth();
+        } catch (error) {
+            if (this.isRunCancelled) {
+                return;
+            }
 
-        this.runTimers = [midTimer, doneTimer];
+            const failure = readApiFailure(error);
+
+            this.auditErrorMessage.set(failure.message);
+            this.reviewState.set("error");
+            void this.opaStatus.refreshHealth();
+        }
     }
 
     cancelRunningAudit(): void {
-        this.clearRunTimers();
+        this.isRunCancelled = true;
         this.currentStep.set(AUDIT_STEP_RESOURCES);
     }
 
@@ -1510,45 +1669,27 @@ export class AuditPage {
         this.selectedFindingId.set(target.id);
     }
 
-    applyAiDecision(findingId: string, decision: Exclude<AiDecision, "pending">): void {
-        this.findings.update((list) =>
-            list.map((finding) => {
-                if (finding.id !== findingId) {
-                    return finding;
-                }
+    async applyAiDecision(findingId: string, decision: Exclude<AiDecision, "pending">): Promise<void> {
+        const run = this.activeRun();
 
-                return {
-                    id: finding.id,
-                    policyId: finding.policyId,
-                    policyTitle: finding.policyTitle,
-                    severity: finding.severity,
-                    resourceName: finding.resourceName,
-                    resourceType: finding.resourceType,
-                    resourceGroup: finding.resourceGroup,
-                    reason: finding.reason,
-                    explanation: finding.explanation,
-                    fieldChecked: finding.fieldChecked,
-                    ruleDescription: finding.ruleDescription,
-                    actualJson: finding.actualJson,
-                    expectedJson: finding.expectedJson,
-                    fixSummary: finding.fixSummary,
-                    fixCommand: finding.fixCommand,
-                    regoFilePath: finding.regoFilePath,
-                    regoFileName: finding.regoFileName,
-                    regoLineStart: finding.regoLineStart,
-                    regoLineEnd: finding.regoLineEnd,
-                    isAiJudgmentCall: finding.isAiJudgmentCall,
-                    aiConfidencePercent: finding.aiConfidencePercent,
-                    aiNote: finding.aiNote,
-                    aiDecision: decision,
-                };
-            }),
-        );
+        if (!run) {
+            return;
+        }
 
-        const message =
-            decision === "accepted" ? "Marked finding as compliant" : "Kept finding in audit results";
+        try {
+            const updatedRun = await this.auditStore.updateFindingDecision(run.id, findingId, decision);
 
-        this.notifications.showSuccess(message);
+            this.activeRun.set(updatedRun);
+
+            const message =
+                decision === "accepted" ? "Marked finding as compliant" : "Kept finding in audit results";
+
+            this.notifications.showSuccess(message);
+        } catch (error) {
+            const failure = readApiFailure(error);
+
+            this.notifications.showError(failure.message);
+        }
     }
 
     async copyCommand(command: string): Promise<void> {
@@ -1578,9 +1719,41 @@ export class AuditPage {
         this.isPdfModalOpen.set(false);
     }
 
-    triggerPdfDownload(): void {
-        this.isPdfModalOpen.set(false);
-        this.notifications.showSuccess(PDF_DOWNLOAD_MESSAGE);
+    pdfFileName(run: AuditRunRecord): string {
+        const dateSlug = run.evaluatedAt.slice(0, 10);
+
+        return `policylens-${run.resourceTypeId}-audit-${dateSlug}.pdf`;
+    }
+
+    async triggerPdfDownload(options: PdfExportSelection): Promise<void> {
+        const run = this.activeRun();
+
+        if (!run) {
+            return;
+        }
+
+        this.isExportingPdf.set(true);
+
+        try {
+            const pdfBlob = await this.auditStore.exportPdf(run.id, options);
+            const url = URL.createObjectURL(pdfBlob);
+            const anchor = document.createElement("a");
+            const downloadName = this.pdfFileName(run);
+
+            anchor.href = url;
+            anchor.download = downloadName;
+            anchor.click();
+            URL.revokeObjectURL(url);
+
+            this.isExportingPdf.set(false);
+            this.isPdfModalOpen.set(false);
+            this.notifications.showSuccess(`Downloaded ${downloadName}`);
+        } catch (error) {
+            const failure = readApiFailure(error);
+
+            this.isExportingPdf.set(false);
+            this.notifications.showError(failure.message);
+        }
     }
 
     resourceCardClasses(option: ResourceTypeOption): string {
@@ -1653,12 +1826,105 @@ export class AuditPage {
         }
     }
 
-    private clearRunTimers(): void {
-        for (const timerId of this.runTimers) {
-            window.clearTimeout(timerId);
-        }
+    private async initializePage(): Promise<void> {
+        await this.loadInitialCatalog();
 
-        this.runTimers = [];
+        const requestedView = this.route.snapshot.queryParamMap.get("view");
+        const requestedRunId = this.route.snapshot.queryParamMap.get("runId");
+
+        if (requestedView === "results" || requestedRunId) {
+            const runId = requestedRunId ?? "latest";
+
+            try {
+                const run = await this.auditStore.getAuditRun(runId);
+
+                this.selectedTypeId.set(run.resourceTypeId);
+                this.activeRun.set(run);
+                this.currentStep.set(AUDIT_STEP_REVIEW);
+                this.reviewState.set("results");
+            } catch {
+                this.currentStep.set(AUDIT_STEP_TYPE);
+            }
+        }
+    }
+
+    private async preloadWorkspaceResources(): Promise<void> {
+        try {
+            const summaries = await this.auditStore.getWorkspaceResources();
+            const selectedOption = this.selectedType();
+            const loaded: UploadedResourceFile[] = [];
+
+            for (const summary of summaries) {
+                const resource = await this.auditStore.getWorkspaceResourceJson(summary.id);
+                const sizeBytes = new Blob([JSON.stringify(resource)]).size;
+                const sizeKb = Math.max(0.1, sizeBytes / BYTES_PER_KB).toFixed(1);
+                const isMatching = summary.type.toLowerCase() === selectedOption.azureType.toLowerCase();
+
+                loaded.push({
+                    id: `ws-${summary.id}`,
+                    fileName: summary.fileName,
+                    resourceName: summary.name,
+                    detectedType: isMatching ? selectedOption.name : summary.type,
+                    detectedAzureType: summary.type,
+                    sizeLabel: `${sizeKb} KB`,
+                    isMatchingType: isMatching,
+                    mismatchReason: isMatching
+                        ? undefined
+                        : `This file contains ${summary.type}, but this audit checks ${selectedOption.name}s.`,
+                    rawResources: [resource],
+                });
+            }
+
+            if (loaded.length > 0 && this.uploadedFiles().length === 0) {
+                this.uploadedFiles.set(loaded);
+            }
+        } catch {
+            // Workspace sample preload is optional; user can still drop JSON files.
+        }
+    }
+
+    private async loadAzureResources(): Promise<void> {
+        try {
+            const subId = this.selectedSubscriptionId();
+            const typeId = this.selectedType().id;
+            const response = await this.auditStore.getAzureResources(subId, typeId);
+
+            this.azureAccount.set(response.account);
+            this.azureSubscriptions.set(response.subscriptions);
+
+            if (!subId && response.subscriptions[0]) {
+                this.selectedSubscriptionId.set(response.subscriptions[0].id);
+            }
+
+            this.azureResources.set(response.resources);
+        } catch (error) {
+            const failure = readApiFailure(error);
+
+            this.notifications.showError(failure.message);
+        }
+    }
+
+    private recheckUploadedFileCompatibility(selectedOption: ResourceTypeOption): void {
+        this.uploadedFiles.update((files) =>
+            files.map((file) => {
+                const isMatching =
+                    file.detectedAzureType.toLowerCase() === selectedOption.azureType.toLowerCase();
+
+                return {
+                    id: file.id,
+                    fileName: file.fileName,
+                    resourceName: file.resourceName,
+                    detectedType: isMatching ? selectedOption.name : file.detectedAzureType,
+                    detectedAzureType: file.detectedAzureType,
+                    sizeLabel: file.sizeLabel,
+                    isMatchingType: isMatching,
+                    mismatchReason: isMatching
+                        ? undefined
+                        : `This file contains ${file.detectedAzureType}, but this audit checks ${selectedOption.name}s.`,
+                    rawResources: file.rawResources,
+                };
+            }),
+        );
     }
 
     private async ingestFiles(fileList: FileList): Promise<void> {
@@ -1682,10 +1948,17 @@ export class AuditPage {
 
             try {
                 const rawText = await file.text();
-                const parsed = JSON.parse(rawText) as { name?: string; type?: string } | { name?: string; type?: string }[];
-                const firstEntry = Array.isArray(parsed) ? parsed[0] : parsed;
-                const resourceName = firstEntry?.name ?? fallbackName;
-                const azureType = firstEntry?.type ?? selectedOption.azureType;
+                const parsed = JSON.parse(rawText) as
+                    | Record<string, unknown>
+                    | Record<string, unknown>[];
+                const rawArray = Array.isArray(parsed) ? parsed : [parsed];
+                const firstEntry = rawArray[0];
+                const resourceName =
+                    typeof firstEntry?.["name"] === "string" ? firstEntry["name"] : fallbackName;
+                const azureType =
+                    typeof firstEntry?.["type"] === "string"
+                        ? firstEntry["type"]
+                        : selectedOption.azureType;
                 const isMatching = azureType.toLowerCase() === selectedOption.azureType.toLowerCase();
 
                 incoming.push({
@@ -1699,6 +1972,7 @@ export class AuditPage {
                     mismatchReason: isMatching
                         ? undefined
                         : `This file contains ${azureType}, but this audit checks ${selectedOption.name}s.`,
+                    rawResources: rawArray,
                 });
             } catch {
                 incoming.push({
@@ -1710,6 +1984,7 @@ export class AuditPage {
                     sizeLabel: `${sizeKb} KB`,
                     isMatchingType: false,
                     mismatchReason: "Could not parse JSON in this file.",
+                    rawResources: [],
                 });
             }
         }

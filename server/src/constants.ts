@@ -8,6 +8,7 @@ export const POLICIES_DIR = join(PROJECT_ROOT, "policies");
 export const RESOURCES_DIR = join(PROJECT_ROOT, "resources");
 export const DEFAULT_RESOURCE_PATH = join(RESOURCES_DIR, "storage.json");
 export const LOG_FILE_PATH = join(PROJECT_ROOT, "server", "log.txt");
+export const AUDIT_RUNS_FILE_PATH = join(PROJECT_ROOT, "server", "data", "audit-runs.json");
 
 export const OPA_BASE_URL = "http://localhost:8181";
 export const OPA_ENDPOINT_DISPLAY = "localhost:8181";
@@ -25,6 +26,7 @@ export const JSON_EXTENSION = ".json";
 
 export const REGO_CONTENT_TYPE = "text/plain";
 export const JSON_CONTENT_TYPE = "application/json";
+export const PDF_CONTENT_TYPE = "application/pdf";
 
 export const HTTP_CREATED = 201;
 export const HTTP_BAD_REQUEST = 400;
@@ -53,3 +55,4 @@ export const TRACKED_RESOURCE_TYPES = [
 ] as const;
 
 export const DEFAULT_UPDATED_BY = "Local workspace";
+export const MAX_STORED_RUNS = 50;
