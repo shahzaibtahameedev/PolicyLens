@@ -600,10 +600,7 @@ export class DashboardPage {
     }
 
     openPolicy(policyId: string): void {
-        const isTaggingRule = policyId === "01";
-        const fileName = isTaggingRule ? "tagging.rego" : "storage.rego";
-
-        void this.router.navigate(["/policies"], { queryParams: { file: fileName } });
+        void this.router.navigate(["/policies"], { queryParams: { file: "storage.rego" } });
     }
 
     private computeTrendY(percentValue: number): number {

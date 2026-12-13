@@ -4,6 +4,41 @@ export type AuditSourceType = "Upload" | "Azure";
 
 export type AiDecision = "pending" | "accepted" | "kept";
 
+export type ResourceType = {
+    id: string;
+    shortCode: string;
+    name: string;
+    armType: string;
+    opaPackage: string;
+    sortOrder: number;
+};
+
+// One entry per policy inside a Rego file. Stored as jsonb on policy_files.metadata.
+export type PolicyMetadataEntry = {
+    id: string;
+    text: string;
+    severity: SeverityLevel;
+    file: string;
+};
+
+export type PolicyFileEntry = {
+    resourceTypeId: string;
+    fileName: string;
+    storagePath: string;
+    metadata: PolicyMetadataEntry[];
+    updatedBy: string;
+    updatedAt: string;
+};
+
+export type PolicySaveStatus = "saved" | "invalid" | "not_found" | "conflict";
+
+export type PolicySaveOutcome = {
+    status: PolicySaveStatus;
+    message: string;
+    compileErrors: OpaCompileError[];
+    file: PolicyFileRecord | null;
+};
+
 export interface PolicyRuleItem {
     id: string;
     severity: SeverityLevel;
@@ -13,6 +48,7 @@ export interface PolicyRuleItem {
 
 export interface PolicyFileRecord {
     id: string;
+    resourceTypeId: string;
     fileName: string;
     packageName: string;
     filePath: string;
@@ -25,6 +61,7 @@ export interface PolicyFileRecord {
 }
 
 export interface PolicyCoverageCard {
+    resourceTypeId: string;
     resourceType: string;
     ruleCount: number;
     subtitle: string;
@@ -35,12 +72,6 @@ export interface PoliciesListResponse {
     files: PolicyFileRecord[];
     coverage: PolicyCoverageCard[];
     opaEndpoint: string;
-}
-
-export interface PolicyFile {
-    id: string;
-    fileName: string;
-    text: string;
 }
 
 export interface OpaErrorLocation {
@@ -123,6 +154,7 @@ export interface ResourceTypeOption {
     azureType: string;
     policyCount: number;
     policyFilesLabel: string;
+    opaPackage: string;
     isEnabled: boolean;
     policies: AuditPolicyRule[];
 }

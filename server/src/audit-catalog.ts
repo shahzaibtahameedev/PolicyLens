@@ -1,18 +1,4 @@
-import { readPolicyRecords } from "./policy-files.js";
-import type {
-    AuditPolicyRule,
-    AzureAccountInfo,
-    AzureResourceRow,
-    AzureSubscriptionOption,
-    ResourceTypeOption,
-} from "./types.js";
-
-interface ResourceTypeDefinition {
-    id: string;
-    shortCode: string;
-    name: string;
-    azureType: string;
-}
+import type { AzureAccountInfo, AzureResourceRow, AzureSubscriptionOption } from "./types.js";
 
 interface AzureSeedResource {
     subscriptionId: string;
@@ -20,33 +6,6 @@ interface AzureSeedResource {
     row: AzureResourceRow;
     armPayload: Record<string, unknown>;
 }
-
-const RESOURCE_TYPE_DEFINITIONS: ResourceTypeDefinition[] = [
-    {
-        id: "storage",
-        shortCode: "SA",
-        name: "Storage Account",
-        azureType: "Microsoft.Storage/storageAccounts",
-    },
-    {
-        id: "function-app",
-        shortCode: "FA",
-        name: "Function App",
-        azureType: "Microsoft.Web/sites (functionapp)",
-    },
-    {
-        id: "logic-app",
-        shortCode: "LA",
-        name: "Logic App",
-        azureType: "Microsoft.Logic/workflows",
-    },
-    {
-        id: "app-service",
-        shortCode: "AS",
-        name: "App Service",
-        azureType: "Microsoft.Web/sites",
-    },
-];
 
 export const AZURE_MOCK_ACCOUNT: AzureAccountInfo = {
     initials: "MK",
@@ -285,55 +244,6 @@ const AZURE_SEED_RESOURCES: AzureSeedResource[] = [
         },
     },
 ];
-
-export function buildResourceTypeOptions(): ResourceTypeOption[] {
-    const policyRecords = readPolicyRecords();
-    const options: ResourceTypeOption[] = [];
-
-    for (const definition of RESOURCE_TYPE_DEFINITIONS) {
-        const matchingRecords = policyRecords.filter((record) => record.appliesTo.includes(definition.name));
-        const policies: AuditPolicyRule[] = [];
-        const fileNames: string[] = [];
-
-        for (const record of matchingRecords) {
-            fileNames.push(record.fileName);
-
-            for (const rule of record.rules) {
-                policies.push({
-                    id: rule.id,
-                    title: rule.title,
-                    severity: rule.severity,
-                    fileName: record.fileName,
-                });
-            }
-        }
-
-        policies.sort((first, second) => first.id.localeCompare(second.id));
-
-        const hasPolicies = policies.length > 0;
-        const policyFilesLabel = hasPolicies ? fileNames.join(" · ") : "No policies yet";
-
-        options.push({
-            id: definition.id,
-            shortCode: definition.shortCode,
-            name: definition.name,
-            azureType: definition.azureType,
-            policyCount: policies.length,
-            policyFilesLabel,
-            isEnabled: hasPolicies,
-            policies,
-        });
-    }
-
-    return options;
-}
-
-export function findResourceTypeOption(resourceTypeId: string): ResourceTypeOption | undefined {
-    const options = buildResourceTypeOptions();
-    const found = options.find((option) => option.id === resourceTypeId);
-
-    return found;
-}
 
 export function listAzureResourceRows(subscriptionId: string, resourceTypeId: string): AzureResourceRow[] {
     const matching = AZURE_SEED_RESOURCES.filter((entry) => {

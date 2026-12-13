@@ -7,8 +7,8 @@ import {
     OPA_UNREACHABLE_MESSAGE,
     SEPARATOR_LINE,
 } from "./constants.js";
-import { evaluateAudit } from "./opa-client.js";
-import { syncPoliciesToOpa } from "./policy-sync.js";
+import { evaluateResource } from "./service/audit.js";
+import { syncPoliciesToOpa } from "./service/policy.js";
 import type { AuditEvaluation } from "./types.js";
 
 function resolveResourcePath(): string {
@@ -23,9 +23,9 @@ function resolveResourcePath(): string {
     return resourcePath;
 }
 
-function readResourceFile(resourcePath: string): unknown {
+function readResourceFile(resourcePath: string): Record<string, unknown> {
     const resourceText = readFileSync(resourcePath, "utf8");
-    const resource = JSON.parse(resourceText);
+    const resource = JSON.parse(resourceText) as Record<string, unknown>;
 
     return resource;
 }
@@ -55,8 +55,13 @@ async function main(): Promise<void> {
 
         const resourcePath = resolveResourcePath();
         const resource = readResourceFile(resourcePath);
-        const evaluation = await evaluateAudit(resource);
+        const evaluation = await evaluateResource(resource);
         const resourceFileName = basename(resourcePath);
+
+        if (!evaluation) {
+            console.error(`${resourceFileName}: no resource type matches its "type" field`);
+            process.exit(1);
+        }
 
         appendResultToLog(resourceFileName, evaluation);
 

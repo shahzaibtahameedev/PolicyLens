@@ -68,10 +68,10 @@ export class PolicyStoreService {
         }
     }
 
-    async createPolicy(fileName: string, code: string): Promise<SavePolicyOutcome> {
+    async createPolicy(resourceTypeId: string, code: string): Promise<SavePolicyOutcome> {
         try {
             const response = await firstValueFrom(
-                this.http.post<PolicyMutationResponse>(POLICIES_URL, { fileName, code }),
+                this.http.post<PolicyMutationResponse>(POLICIES_URL, { resourceTypeId, code }),
             );
 
             await this.loadPolicies();

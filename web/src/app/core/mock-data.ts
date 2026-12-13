@@ -7,7 +7,6 @@ import type {
     DashboardSummary,
     PdfResourceSummaryRow,
     PolicyCoverageCard,
-    PolicyFileRecord,
     ResourceTypeOption,
     UploadedResourceFile,
 } from "./models";
@@ -805,76 +804,30 @@ deny contains finding if {
 
 make_finding(id, sev, field) := {"id": id, "severity": sev, "field": field}`;
 
-export const INITIAL_POLICY_FILES: PolicyFileRecord[] = [
-    {
-        id: "storage.rego",
-        fileName: "storage.rego",
-        packageName: "policylens.azure.storage",
-        filePath: "policies/storage.rego",
-        appliesTo: ["Storage Account"],
-        appliesToSummary: "Storage Account",
-        updatedDate: "Nov 18, 2026",
-        updatedBy: "Daniel Osei",
-        code: STORAGE_REGO_CODE,
-        rules: [
-            { id: "02", severity: "High", title: "Storage accounts must accept HTTPS traffic only", line: 5 },
-            { id: "03", severity: "High", title: "Storage accounts must require TLS 1.2 or higher", line: 11 },
-            { id: "04", severity: "High", title: "Anonymous public access to blobs must be disabled", line: 17 },
-            { id: "05", severity: "High", title: "Network access must be denied by default", line: 23 },
-            { id: "06", severity: "Medium", title: "Access keys must be rotated at least every 90 days", line: 30 },
-            { id: "07", severity: "Low", title: "The portal should default to Entra ID authentication", line: 37 },
-        ],
-    },
-    {
-        id: "tagging.rego",
-        fileName: "tagging.rego",
-        packageName: "policylens.azure.tagging",
-        filePath: "policies/tagging.rego",
-        appliesTo: ["Storage Account", "Function App", "Logic App"],
-        appliesToSummary: "Storage Account, Function App, Logic App",
-        updatedDate: "Nov 2, 2026",
-        updatedBy: "Maya Kessler",
-        code: TAGGING_REGO_CODE,
-        rules: [{ id: "01", severity: "Medium", title: "Every resource must have Owner and Environment tags", line: 5 }],
-    },
-    {
-        id: "functions.rego",
-        fileName: "functions.rego",
-        packageName: "policylens.azure.functions",
-        filePath: "policies/functions.rego",
-        appliesTo: ["Function App"],
-        appliesToSummary: "Function App",
-        updatedDate: "Oct 29, 2026",
-        updatedBy: "Daniel Osei",
-        code: FUNCTIONS_REGO_CODE,
-        rules: [
-            { id: "08", severity: "High", title: "Function apps must enforce HTTPS-only requests", line: 5 },
-            { id: "09", severity: "Medium", title: "Function apps must use a managed identity", line: 11 },
-            { id: "10", severity: "Low", title: "Remote debugging must be disabled in production", line: 17 },
-        ],
-    },
-];
-
 export const POLICY_COVERAGE_CARDS: PolicyCoverageCard[] = [
     {
+        resourceTypeId: "storage",
         resourceType: "Storage Account",
         ruleCount: 7,
         subtitle: "rules · 4 high, 2 medium, 1 low",
         hasPolicies: true,
     },
     {
+        resourceTypeId: "function-app",
         resourceType: "Function App",
         ruleCount: 4,
         subtitle: "rules from 2 files",
         hasPolicies: true,
     },
     {
+        resourceTypeId: "logic-app",
         resourceType: "Logic App",
         ruleCount: 1,
         subtitle: "rule from tagging.rego",
         hasPolicies: true,
     },
     {
+        resourceTypeId: "app-service",
         resourceType: "App Service",
         ruleCount: 0,
         subtitle: "No policies yet",

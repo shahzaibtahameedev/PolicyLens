@@ -47,8 +47,26 @@ interface PendingLeaveAction {
                 </div>
 
                 <div class="flex h-11 shrink-0 items-center gap-1.5 border-y border-hairline bg-surface px-5">
+                    <div class="relative">
+                        <select
+                            aria-label="Resource type for the uploaded policy file"
+                            [value]="uploadResourceTypeId()"
+                            (change)="onUploadResourceTypeChange($event)"
+                            [disabled]="uploadableCoverageCards().length === 0"
+                            class="h-7 cursor-pointer appearance-none rounded-full border border-hairline bg-surface pr-7 pl-3 text-[13px] text-ink disabled:opacity-50"
+                        >
+                            <option value="">Upload for : choose type</option>
+                            @for (card of uploadableCoverageCards(); track card.resourceTypeId) {
+                                <option [value]="card.resourceTypeId">Upload for : {{ card.resourceType }}</option>
+                            }
+                        </select>
+                        <span class="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs">▾</span>
+                    </div>
+
                     <label
-                        class="flex h-9 cursor-pointer items-center gap-2 rounded-xs px-2.5 text-sm text-ink hover:bg-surface-hover"
+                        class="flex h-9 items-center gap-2 rounded-xs px-2.5 text-sm text-ink hover:bg-surface-hover"
+                        [class.cursor-pointer]="uploadResourceTypeId()"
+                        [class.opacity-50]="!uploadResourceTypeId()"
                     >
                         <span class="text-base text-primary">+</span>
                         <span>Upload policy file</span>
@@ -56,7 +74,8 @@ interface PendingLeaveAction {
                             type="file"
                             accept=".rego,text/plain"
                             class="sr-only"
-                            (change)="onUploadPolicyFile($event)"
+                            [disabled]="!uploadResourceTypeId()"
+                            (change)="onUploadPolicyFile($event, uploadResourceTypeId())"
                         />
                     </label>
 
@@ -205,7 +224,7 @@ interface PendingLeaveAction {
                                                 type="file"
                                                 accept=".rego,text/plain"
                                                 class="sr-only"
-                                                (change)="onUploadPolicyFile($event)"
+                                                (change)="onUploadPolicyFile($event, card.resourceTypeId)"
                                             />
                                         </label>
                                     </div>
@@ -508,6 +527,15 @@ export class PoliciesPage {
     readonly viewMode = signal<PolicyViewMode>("list");
     readonly filterQuery = signal<string>("");
     readonly resourceTypeFilter = signal<string>("All");
+    readonly uploadResourceTypeId = signal<string>("");
+
+    // Each resource type has exactly one policy file, so only types without one can take an upload.
+    readonly uploadableCoverageCards = computed(() => {
+        const cards = this.coverageCards();
+        const uploadableCards = cards.filter((card) => !card.hasPolicies);
+
+        return uploadableCards;
+    });
 
     readonly selectedFileId = signal<string>("");
     readonly draftCode = signal<string>("");
@@ -824,11 +852,17 @@ export class PoliciesPage {
         URL.revokeObjectURL(url);
     }
 
-    async onUploadPolicyFile(event: Event): Promise<void> {
+    onUploadResourceTypeChange(event: Event): void {
+        const select = event.target as HTMLSelectElement;
+
+        this.uploadResourceTypeId.set(select.value);
+    }
+
+    async onUploadPolicyFile(event: Event, resourceTypeId: string): Promise<void> {
         const input = event.target as HTMLInputElement;
         const file = input.files?.item(0);
 
-        if (!file) {
+        if (!file || !resourceTypeId) {
             return;
         }
 
@@ -836,7 +870,7 @@ export class PoliciesPage {
 
         input.value = "";
 
-        const outcome = await this.policyStore.createPolicy(file.name, code);
+        const outcome = await this.policyStore.createPolicy(resourceTypeId, code);
 
         if (!outcome.savedFile) {
             this.notifications.showError(outcome.failureMessage ?? `Could not upload ${file.name}`);
@@ -844,6 +878,7 @@ export class PoliciesPage {
             return;
         }
 
+        this.uploadResourceTypeId.set("");
         void this.opaStatus.refreshHealth();
         this.notifications.showSuccess(`Uploaded ${outcome.savedFile.fileName}`);
         this.openPolicyFile(outcome.savedFile.id);

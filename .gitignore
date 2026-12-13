@@ -6,3 +6,4 @@ server/log.txt
 web/dist
 web/.angular
 web/out-tsc
+server/.env

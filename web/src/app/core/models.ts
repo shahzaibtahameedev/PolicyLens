@@ -261,6 +261,7 @@ export interface PolicyRuleItem {
 
 export interface PolicyFileRecord {
     id: string;
+    resourceTypeId: string;
     fileName: string;
     packageName: string;
     filePath: string;
@@ -273,6 +274,7 @@ export interface PolicyFileRecord {
 }
 
 export interface PolicyCoverageCard {
+    resourceTypeId: string;
     resourceType: string;
     ruleCount: number;
     subtitle: string;

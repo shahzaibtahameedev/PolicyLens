@@ -1,5 +1,4 @@
 import { JSON_INDENT } from "./constants.js";
-import { readPolicyRecords } from "./policy-files.js";
 import type { AuditFinding, PolicyFileRecord, SeverityLevel, Violation } from "./types.js";
 
 interface PolicyGuidance {
@@ -128,30 +127,39 @@ function formatResourceTypeLabel(azureType: string): string {
     return azureType;
 }
 
+// Policy ids repeat across files, so the lookup is limited to the audited type's own file.
 function findRuleSource(
-    policyRecords: PolicyFileRecord[],
+    policyRecord: PolicyFileRecord | null,
     policyId: string,
 ): { title: string; filePath: string; fileName: string; lineStart: number; lineEnd: number } {
-    for (const record of policyRecords) {
-        const rule = record.rules.find((entry) => entry.id === policyId);
+    if (!policyRecord) {
+        return {
+            title: `Policy ${policyId}`,
+            filePath: "",
+            fileName: "",
+            lineStart: 1,
+            lineEnd: 10,
+        };
+    }
 
-        if (rule) {
-            return {
-                title: rule.title,
-                filePath: record.filePath,
-                fileName: record.fileName,
-                lineStart: rule.line,
-                lineEnd: rule.line + 8,
-            };
-        }
+    const rule = policyRecord.rules.find((entry) => entry.id === policyId);
+
+    if (!rule) {
+        return {
+            title: `Policy ${policyId}`,
+            filePath: policyRecord.filePath,
+            fileName: policyRecord.fileName,
+            lineStart: 1,
+            lineEnd: 10,
+        };
     }
 
     return {
-        title: `Policy ${policyId}`,
-        filePath: "policies/storage.rego",
-        fileName: "storage.rego",
-        lineStart: 1,
-        lineEnd: 10,
+        title: rule.title,
+        filePath: policyRecord.filePath,
+        fileName: policyRecord.fileName,
+        lineStart: rule.line,
+        lineEnd: rule.line + 8,
     };
 }
 
@@ -196,14 +204,14 @@ export function enrichViolations(
     resource: Record<string, unknown>,
     resourceName: string,
     idPrefix: string,
+    policyRecord: PolicyFileRecord | null,
 ): AuditFinding[] {
-    const policyRecords = readPolicyRecords();
     const resourceGroup = extractResourceGroup(resource);
     const findings: AuditFinding[] = [];
 
     for (let index = 0; index < violations.length; index += 1) {
         const violation = violations[index];
-        const source = findRuleSource(policyRecords, violation.policy_id);
+        const source = findRuleSource(policyRecord, violation.policy_id);
         const guidance = POLICY_GUIDANCE_MAP[violation.policy_id];
         const aiCheck = detectAiJudgmentCall(violation, resource);
 

@@ -1,9 +1,10 @@
 import {
     JSON_CONTENT_TYPE,
     NANOSECONDS_PER_MILLISECOND,
-    OPA_AUDIT_METRICS_URL,
+    OPA_DATA_URL,
     OPA_EVALUATION_TIMER_KEY,
     OPA_HEALTH_URL,
+    OPA_METRICS_QUERY,
     OPA_POLICIES_URL,
     REGO_CONTENT_TYPE,
 } from "./constants.js";
@@ -46,6 +47,14 @@ function buildPolicyUrl(policyId: string): string {
     const policyUrl = `${OPA_POLICIES_URL}/${policyId}`;
 
     return policyUrl;
+}
+
+// Each resource type has its own package (azure.audit.storage), queried as a data path.
+function buildAuditUrl(opaPackage: string): string {
+    const packagePath = opaPackage.replaceAll(".", "/");
+    const auditUrl = `${OPA_DATA_URL}/${packagePath}${OPA_METRICS_QUERY}`;
+
+    return auditUrl;
 }
 
 export async function checkOpaHealth(): Promise<boolean> {
@@ -117,9 +126,10 @@ export async function deleteOpaPolicy(policyId: string): Promise<void> {
     }
 }
 
-export async function evaluateAudit(resource: unknown): Promise<AuditEvaluation> {
+export async function evaluateAudit(resource: unknown, opaPackage: string): Promise<AuditEvaluation> {
     const requestBody = JSON.stringify({ input: resource });
-    const response = await fetch(OPA_AUDIT_METRICS_URL, {
+    const auditUrl = buildAuditUrl(opaPackage);
+    const response = await fetch(auditUrl, {
         method: "POST",
         headers: { "Content-Type": JSON_CONTENT_TYPE },
         body: requestBody,
@@ -135,7 +145,7 @@ export async function evaluateAudit(resource: unknown): Promise<AuditEvaluation>
     const auditData = auditResponse.result;
 
     if (!auditData) {
-        throw new Error("OPA returned no data for package azure.audit - are the policies installed?");
+        throw new Error(`OPA returned no data for package ${opaPackage} - are the policies installed?`);
     }
 
     const reportedViolations = auditData.violations;
