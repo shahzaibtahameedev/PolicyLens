@@ -1,17 +1,14 @@
-import { Hono, type Context } from "hono";
-import type { ContentfulStatusCode } from "hono/utils/http-status";
+import { Hono } from "hono";
+import { buildSaveResponse } from "../helpers/policy-helper.js";
+import { createPolicyFile, getPolicyOverview, syncPolicyFilesToOpa, updatePolicyFile } from "../services/policy.js";
 import {
     HTTP_BAD_REQUEST,
-    HTTP_CONFLICT,
     HTTP_CREATED,
-    HTTP_NOT_FOUND,
     HTTP_OK,
     INVALID_ID_MESSAGE,
     OPA_ENDPOINT_DISPLAY,
-} from "../constants.js";
-import { createPolicy, listPolicyOverview, syncPoliciesToOpa, updatePolicy } from "../service/policy.js";
-import type { PolicySaveOutcome } from "../types.js";
-import { isSafeId } from "../validation.js";
+} from "../utils/constants.js";
+import { isSafeId } from "../utils/utils.js";
 
 type CreatePolicyRequest = {
     resourceTypeId?: string;
@@ -23,30 +20,10 @@ type SavePolicyRequest = {
     text?: string;
 };
 
-function buildSaveResponse(context: Context, outcome: PolicySaveOutcome, successStatus: ContentfulStatusCode): Response {
-    switch (outcome.status) {
-        case "saved":
-            return context.json(
-                {
-                    id: outcome.file?.id,
-                    file: outcome.file,
-                    message: outcome.message,
-                },
-                successStatus,
-            );
-        case "invalid":
-            return context.json({ message: outcome.message, errors: outcome.compileErrors }, HTTP_BAD_REQUEST);
-        case "not_found":
-            return context.json({ message: outcome.message }, HTTP_NOT_FOUND);
-        case "conflict":
-            return context.json({ message: outcome.message }, HTTP_CONFLICT);
-    }
-}
-
 export const policyApi = new Hono();
 
 policyApi.get("/", async (context) => {
-    const policyOverview = await listPolicyOverview();
+    const policyOverview = await getPolicyOverview();
 
     return context.json({
         files: policyOverview.files,
@@ -77,14 +54,14 @@ policyApi.post("/", async (context) => {
         return context.json({ message: "Request body must include the Rego code" }, HTTP_BAD_REQUEST);
     }
 
-    const outcome = await createPolicy(resourceTypeId, regoCode);
+    const outcome = await createPolicyFile(resourceTypeId, regoCode);
     const response = buildSaveResponse(context, outcome, HTTP_CREATED);
 
     return response;
 });
 
 policyApi.post("/sync", async (context) => {
-    const syncResult = await syncPoliciesToOpa();
+    const syncResult = await syncPolicyFilesToOpa();
 
     return context.json(syncResult);
 });
@@ -105,7 +82,7 @@ policyApi.put("/:id", async (context) => {
         return context.json({ message: "Request body must include the policy code" }, HTTP_BAD_REQUEST);
     }
 
-    const outcome = await updatePolicy(resourceTypeId, regoText);
+    const outcome = await updatePolicyFile(resourceTypeId, regoText);
     const response = buildSaveResponse(context, outcome, HTTP_OK);
 
     return response;

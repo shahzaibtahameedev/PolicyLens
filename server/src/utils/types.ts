@@ -159,29 +159,6 @@ export interface ResourceTypeOption {
     policies: AuditPolicyRule[];
 }
 
-export interface AzureAccountInfo {
-    initials: string;
-    displayName: string;
-    email: string;
-    directoryName: string;
-    roleLabel: string;
-}
-
-export interface AzureSubscriptionOption {
-    id: string;
-    name: string;
-    shortId: string;
-}
-
-export interface AzureResourceRow {
-    id: string;
-    name: string;
-    resourceGroup: string;
-    location: string;
-    lastModified: string;
-    selected: boolean;
-}
-
 export interface AuditFinding {
     id: string;
     policyId: string;
@@ -230,4 +207,9 @@ export interface AuditRunRecord {
     resources: AuditResourceSummary[];
     findings: AuditFinding[];
     evaluationMs: number;
+}
+
+export interface PdfExportOptions {
+    includeAiJudgmentCalls: boolean;
+    includeRecommendedFixes: boolean;
 }

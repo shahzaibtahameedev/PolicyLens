@@ -6,10 +6,10 @@ import {
     LOG_FILE_PATH,
     OPA_UNREACHABLE_MESSAGE,
     SEPARATOR_LINE,
-} from "./constants.js";
-import { evaluateResource } from "./service/audit.js";
-import { syncPoliciesToOpa } from "./service/policy.js";
-import type { AuditEvaluation } from "./types.js";
+} from "./utils/constants.js";
+import { getAuditEvaluation } from "./services/audit.js";
+import { syncPolicyFilesToOpa } from "./services/policy.js";
+import type { AuditEvaluation } from "./utils/types.js";
 
 function resolveResourcePath(): string {
     const resourcePathArgument = process.argv[2];
@@ -41,7 +41,7 @@ function appendResultToLog(resourceFileName: string, evaluation: AuditEvaluation
 
 async function main(): Promise<void> {
     try {
-        const syncResult = await syncPoliciesToOpa();
+        const syncResult = await syncPolicyFilesToOpa();
 
         for (const failure of syncResult.failedPolicies) {
             console.error(`Policy "${failure.id}" did not compile: ${failure.message}`);
@@ -55,7 +55,7 @@ async function main(): Promise<void> {
 
         const resourcePath = resolveResourcePath();
         const resource = readResourceFile(resourcePath);
-        const evaluation = await evaluateResource(resource);
+        const evaluation = await getAuditEvaluation(resource);
         const resourceFileName = basename(resourcePath);
 
         if (!evaluation) {

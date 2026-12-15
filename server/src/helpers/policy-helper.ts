@@ -1,14 +1,6 @@
-import { DEFAULT_UPDATED_BY, POLICY_BUCKET, REGO_EXTENSION } from "../constants.js";
-import { formatShortDate } from "../date-format.js";
-import { deleteOpaPolicy, installPolicy, listOpaPolicyIds } from "../opa-client.js";
-import {
-    downloadPolicyCode,
-    findPolicyFile,
-    listPolicyFiles,
-    uploadPolicyCode,
-    upsertPolicyFile,
-} from "../repository/policy.js";
-import { findResourceType, listResourceTypes } from "../repository/resource-type.js";
+import type { Context } from "hono";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
+import { HTTP_BAD_REQUEST, HTTP_CONFLICT, HTTP_NOT_FOUND, POLICY_BUCKET } from "../utils/constants.js";
 import type {
     PolicyCoverageCard,
     PolicyFileEntry,
@@ -16,11 +8,10 @@ import type {
     PolicyMetadataEntry,
     PolicyRuleItem,
     PolicySaveOutcome,
-    PolicySyncFailure,
-    PolicySyncResult,
     ResourceType,
     SeverityLevel,
-} from "../types.js";
+} from "../utils/types.js";
+import { formatShortDate } from "../utils/utils.js";
 
 type BlockDetails = {
     policyId?: string;
@@ -171,7 +162,7 @@ export function findPolicyLine(code: string, policyId: string): number {
     return FIRST_LINE;
 }
 
-function extractPackageName(code: string): string | null {
+export function extractPackageName(code: string): string | null {
     const packageMatch = PACKAGE_PATTERN.exec(code);
 
     if (!packageMatch) {
@@ -181,7 +172,11 @@ function extractPackageName(code: string): string | null {
     return packageMatch[1];
 }
 
-function buildPolicyRecord(policyFile: PolicyFileEntry, resourceType: ResourceType, code: string): PolicyFileRecord {
+export function buildPolicyRecord(
+    policyFile: PolicyFileEntry,
+    resourceType: ResourceType,
+    code: string,
+): PolicyFileRecord {
     const rules: PolicyRuleItem[] = [];
 
     for (const entry of policyFile.metadata) {
@@ -213,53 +208,10 @@ function buildPolicyRecord(policyFile: PolicyFileEntry, resourceType: ResourceTy
     return policyRecord;
 }
 
-export async function listPolicyRecords(): Promise<PolicyFileRecord[]> {
-    const policyFiles = await listPolicyFiles();
-    const resourceTypes = await listResourceTypes();
-    const policyRecords: PolicyFileRecord[] = [];
-
-    for (const policyFile of policyFiles) {
-        const resourceType = resourceTypes.find((candidate) => candidate.id === policyFile.resourceTypeId);
-
-        if (!resourceType) {
-            continue;
-        }
-
-        const code = await downloadPolicyCode(policyFile.storagePath);
-        const policyRecord = buildPolicyRecord(policyFile, resourceType, code);
-
-        policyRecords.push(policyRecord);
-    }
-
-    return policyRecords;
-}
-
-export async function findPolicyRecord(resourceTypeId: string): Promise<PolicyFileRecord | null> {
-    const policyFile = await findPolicyFile(resourceTypeId);
-
-    if (!policyFile) {
-        return null;
-    }
-
-    const resourceType = await findResourceType(resourceTypeId);
-
-    if (!resourceType) {
-        return null;
-    }
-
-    const code = await downloadPolicyCode(policyFile.storagePath);
-    const policyRecord = buildPolicyRecord(policyFile, resourceType, code);
-
-    return policyRecord;
-}
-
-export async function countPolicyFiles(): Promise<number> {
-    const policyFiles = await listPolicyFiles();
-
-    return policyFiles.length;
-}
-
-function buildCoverageCards(policyRecords: PolicyFileRecord[], resourceTypes: ResourceType[]): PolicyCoverageCard[] {
+export function buildCoverageCards(
+    policyRecords: PolicyFileRecord[],
+    resourceTypes: ResourceType[],
+): PolicyCoverageCard[] {
     const cards: PolicyCoverageCard[] = [];
 
     for (const resourceType of resourceTypes) {
@@ -298,15 +250,7 @@ function buildCoverageCards(policyRecords: PolicyFileRecord[], resourceTypes: Re
     return cards;
 }
 
-export async function listPolicyOverview(): Promise<{ files: PolicyFileRecord[]; coverage: PolicyCoverageCard[] }> {
-    const policyRecords = await listPolicyRecords();
-    const resourceTypes = await listResourceTypes();
-    const coverageCards = buildCoverageCards(policyRecords, resourceTypes);
-
-    return { files: policyRecords, coverage: coverageCards };
-}
-
-function buildFailedOutcome(status: PolicySaveOutcome["status"], message: string): PolicySaveOutcome {
+export function buildFailedOutcome(status: PolicySaveOutcome["status"], message: string): PolicySaveOutcome {
     const outcome: PolicySaveOutcome = {
         status,
         message,
@@ -317,125 +261,26 @@ function buildFailedOutcome(status: PolicySaveOutcome["status"], message: string
     return outcome;
 }
 
-// OPA is the gatekeeper: the file is only stored once the module has compiled there,
-// so a rejected edit leaves both storage and the running policy untouched.
-async function savePolicyCode(
-    resourceType: ResourceType,
-    code: string,
-    existingFile: PolicyFileEntry | null,
-): Promise<PolicySaveOutcome> {
-    const packageName = extractPackageName(code);
-    const hasExpectedPackage = packageName === resourceType.opaPackage;
-
-    if (!hasExpectedPackage) {
-        const packageMessage = `A ${resourceType.name} policy must declare "package ${resourceType.opaPackage}"`;
-
-        return buildFailedOutcome("invalid", packageMessage);
+export function buildSaveResponse(
+    context: Context,
+    outcome: PolicySaveOutcome,
+    successStatus: ContentfulStatusCode,
+): Response {
+    switch (outcome.status) {
+        case "saved":
+            return context.json(
+                {
+                    id: outcome.file?.id,
+                    file: outcome.file,
+                    message: outcome.message,
+                },
+                successStatus,
+            );
+        case "invalid":
+            return context.json({ message: outcome.message, errors: outcome.compileErrors }, HTTP_BAD_REQUEST);
+        case "not_found":
+            return context.json({ message: outcome.message }, HTTP_NOT_FOUND);
+        case "conflict":
+            return context.json({ message: outcome.message }, HTTP_CONFLICT);
     }
-
-    const installResult = await installPolicy(resourceType.id, code);
-
-    if (!installResult.isInstalled) {
-        return {
-            status: "invalid",
-            message: installResult.message,
-            compileErrors: installResult.compileErrors,
-            file: null,
-        };
-    }
-
-    const fileName = existingFile ? existingFile.fileName : `${resourceType.id}${REGO_EXTENSION}`;
-    const storagePath = existingFile ? existingFile.storagePath : fileName;
-    const metadata = buildPolicyMetadata(code, fileName);
-
-    await uploadPolicyCode(storagePath, code);
-
-    const savedFile = await upsertPolicyFile(resourceType.id, fileName, storagePath, metadata, DEFAULT_UPDATED_BY);
-    const policyRecord = buildPolicyRecord(savedFile, resourceType, code);
-
-    return {
-        status: "saved",
-        message: installResult.message,
-        compileErrors: [],
-        file: policyRecord,
-    };
-}
-
-export async function createPolicy(resourceTypeId: string, code: string): Promise<PolicySaveOutcome> {
-    const resourceType = await findResourceType(resourceTypeId);
-
-    if (!resourceType) {
-        return buildFailedOutcome("not_found", `There is no resource type named "${resourceTypeId}"`);
-    }
-
-    const existingFile = await findPolicyFile(resourceTypeId);
-
-    if (existingFile) {
-        return buildFailedOutcome("conflict", `${resourceType.name} already has a policy file (${existingFile.fileName})`);
-    }
-
-    const outcome = await savePolicyCode(resourceType, code, null);
-
-    return outcome;
-}
-
-export async function updatePolicy(resourceTypeId: string, code: string): Promise<PolicySaveOutcome> {
-    const resourceType = await findResourceType(resourceTypeId);
-
-    if (!resourceType) {
-        return buildFailedOutcome("not_found", `There is no resource type named "${resourceTypeId}"`);
-    }
-
-    const existingFile = await findPolicyFile(resourceTypeId);
-
-    if (!existingFile) {
-        return buildFailedOutcome("not_found", `There is no policy file for "${resourceTypeId}"`);
-    }
-
-    const outcome = await savePolicyCode(resourceType, code, existingFile);
-
-    return outcome;
-}
-
-// Policies that exist in OPA but are no longer stored are left over from earlier runs
-// (the old shared "common" module, for one), so OPA is trimmed back to match the database.
-async function removeStaleOpaPolicies(storedPolicyIds: string[]): Promise<string[]> {
-    const opaPolicyIds = await listOpaPolicyIds();
-    const removedIds: string[] = [];
-
-    for (const opaPolicyId of opaPolicyIds) {
-        const isStored = storedPolicyIds.includes(opaPolicyId);
-
-        if (!isStored) {
-            await deleteOpaPolicy(opaPolicyId);
-            removedIds.push(opaPolicyId);
-        }
-    }
-
-    return removedIds;
-}
-
-export async function syncPoliciesToOpa(): Promise<PolicySyncResult> {
-    const policyRecords = await listPolicyRecords();
-    const storedPolicyIds = policyRecords.map((record) => record.id);
-    const installedIds: string[] = [];
-    const failedPolicies: PolicySyncFailure[] = [];
-
-    for (const policyRecord of policyRecords) {
-        const installResult = await installPolicy(policyRecord.id, policyRecord.code);
-
-        if (installResult.isInstalled) {
-            installedIds.push(policyRecord.id);
-        } else {
-            failedPolicies.push({
-                id: policyRecord.id,
-                message: installResult.message,
-                compileErrors: installResult.compileErrors,
-            });
-        }
-    }
-
-    const removedIds = await removeStaleOpaPolicies(storedPolicyIds);
-
-    return { installedIds, removedIds, failedPolicies };
 }

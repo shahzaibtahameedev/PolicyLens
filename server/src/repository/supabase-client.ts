@@ -1,5 +1,5 @@
 import { createAdminClient } from "@supabase/server/core";
-import { POLICYLENS_SCHEMA } from "./constants.js";
+import { POLICYLENS_SCHEMA } from "../utils/constants.js";
 
 // The server is the only caller and RLS is off for now, so one secret-key client is
 // shared by every repository. It reads SUPABASE_URL and SUPABASE_SECRET_KEY from the env.

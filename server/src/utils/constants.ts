@@ -1,9 +1,10 @@
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const SOURCE_DIR = dirname(fileURLToPath(import.meta.url));
+const UTILS_DIR = dirname(fileURLToPath(import.meta.url));
 
-export const PROJECT_ROOT = resolve(SOURCE_DIR, "..", "..");
+// This file sits in server/src/utils, so the project root is three levels up.
+export const PROJECT_ROOT = resolve(UTILS_DIR, "..", "..", "..");
 export const RESOURCES_DIR = join(PROJECT_ROOT, "resources");
 export const DEFAULT_RESOURCE_PATH = join(RESOURCES_DIR, "storage.json");
 export const LOG_FILE_PATH = join(PROJECT_ROOT, "server", "log.txt");

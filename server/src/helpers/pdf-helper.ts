@@ -1,9 +1,5 @@
-import type { AuditFinding, AuditRunRecord } from "./types.js";
-
-export interface PdfExportOptions {
-    includeAiJudgmentCalls: boolean;
-    includeRecommendedFixes: boolean;
-}
+import type { AuditFinding, AuditRunRecord, PdfExportOptions } from "../utils/types.js";
+import { wrapText } from "../utils/utils.js";
 
 const PAGE_WIDTH = 595;
 const PAGE_HEIGHT = 842;
@@ -15,29 +11,6 @@ function escapePdfText(text: string): string {
     const asciiSafe = text.replace(/[^\x20-\x7E]/g, "-");
 
     return asciiSafe.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
-}
-
-function wrapText(text: string, maxChars: number): string[] {
-    const words = text.split(/\s+/);
-    const lines: string[] = [];
-    let currentLine = "";
-
-    for (const word of words) {
-        const candidate = currentLine ? `${currentLine} ${word}` : word;
-
-        if (candidate.length > maxChars && currentLine) {
-            lines.push(currentLine);
-            currentLine = word;
-        } else {
-            currentLine = candidate;
-        }
-    }
-
-    if (currentLine) {
-        lines.push(currentLine);
-    }
-
-    return lines;
 }
 
 function buildReportLines(run: AuditRunRecord, options: PdfExportOptions): { text: string; bold: boolean }[] {

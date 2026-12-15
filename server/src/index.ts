@@ -8,17 +8,17 @@ import {
     OPA_ENDPOINT_DISPLAY,
     OPA_UNREACHABLE_MESSAGE,
     SERVER_PORT,
-} from "./constants.js";
-import { checkOpaHealth } from "./opa-client.js";
-import { readResourceSummaries } from "./resource-files.js";
-import { countPolicyFiles, syncPoliciesToOpa } from "./service/policy.js";
+} from "./utils/constants.js";
+import { OpaRepository } from "./repository/opa.js";
+import { ResourceRepository } from "./repository/resource.js";
+import { getPolicyFileCount, syncPolicyFilesToOpa } from "./services/policy.js";
 
 const app = new Hono();
 
 app.get("/api/health", async (context) => {
-    const isOpaReachable = await checkOpaHealth();
-    const policyCount = await countPolicyFiles();
-    const resources = readResourceSummaries();
+    const isOpaReachable = await OpaRepository.checkOpaHealth();
+    const policyCount = await getPolicyFileCount();
+    const resources = ResourceRepository.readResourceSummaries();
 
     return context.json({
         isOpaReachable,
@@ -47,7 +47,7 @@ app.onError((error, context) => {
 // load to tell you that OPA is down.
 async function syncPoliciesOnBoot(): Promise<void> {
     try {
-        const syncResult = await syncPoliciesToOpa();
+        const syncResult = await syncPolicyFilesToOpa();
         const installedList = syncResult.installedIds.join(", ");
 
         console.log(`Installed in OPA: ${installedList}`);

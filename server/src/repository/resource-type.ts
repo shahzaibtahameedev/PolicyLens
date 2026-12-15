@@ -1,5 +1,5 @@
-import { supabaseAdmin } from "../supabase-client.js";
-import type { ResourceType } from "../types.js";
+import { supabaseAdmin } from "./supabase-client.js";
+import type { ResourceType } from "../utils/types.js";
 
 type ResourceTypeRow = {
     id: string;
@@ -12,72 +12,74 @@ type ResourceTypeRow = {
 
 const RESOURCE_TYPES_TABLE = "resource_types";
 
-function mapResourceTypeRow(row: ResourceTypeRow): ResourceType {
-    const resourceType: ResourceType = {
-        id: row.id,
-        shortCode: row.short_code,
-        name: row.name,
-        armType: row.arm_type,
-        opaPackage: row.opa_package,
-        sortOrder: row.sort_order,
-    };
+export class ResourceTypeRepository {
+    private static mapResourceTypeRow(row: ResourceTypeRow): ResourceType {
+        const resourceType: ResourceType = {
+            id: row.id,
+            shortCode: row.short_code,
+            name: row.name,
+            armType: row.arm_type,
+            opaPackage: row.opa_package,
+            sortOrder: row.sort_order,
+        };
 
-    return resourceType;
-}
-
-export async function listResourceTypes(): Promise<ResourceType[]> {
-    const { data: rows, error } = await supabaseAdmin.from(RESOURCE_TYPES_TABLE).select("*").order("sort_order");
-
-    if (error) {
-        throw new Error(`Could not load resource types: ${error.message}`);
+        return resourceType;
     }
 
-    const resourceTypeRows = rows as ResourceTypeRow[];
-    const resourceTypes = resourceTypeRows.map((row) => mapResourceTypeRow(row));
+    static async listResourceTypes(): Promise<ResourceType[]> {
+        const { data: rows, error } = await supabaseAdmin.from(RESOURCE_TYPES_TABLE).select("*").order("sort_order");
 
-    return resourceTypes;
-}
+        if (error) {
+            throw new Error(`Could not load resource types: ${error.message}`);
+        }
 
-export async function findResourceType(resourceTypeId: string): Promise<ResourceType | null> {
-    const { data: row, error } = await supabaseAdmin
-        .from(RESOURCE_TYPES_TABLE)
-        .select("*")
-        .eq("id", resourceTypeId)
-        .maybeSingle();
+        const resourceTypeRows = rows as ResourceTypeRow[];
+        const resourceTypes = resourceTypeRows.map((row) => ResourceTypeRepository.mapResourceTypeRow(row));
 
-    if (error) {
-        throw new Error(`Could not load resource type "${resourceTypeId}": ${error.message}`);
+        return resourceTypes;
     }
 
-    if (!row) {
-        return null;
+    static async findResourceType(resourceTypeId: string): Promise<ResourceType | null> {
+        const { data: row, error } = await supabaseAdmin
+            .from(RESOURCE_TYPES_TABLE)
+            .select("*")
+            .eq("id", resourceTypeId)
+            .maybeSingle();
+
+        if (error) {
+            throw new Error(`Could not load resource type "${resourceTypeId}": ${error.message}`);
+        }
+
+        if (!row) {
+            return null;
+        }
+
+        const resourceType = ResourceTypeRepository.mapResourceTypeRow(row as ResourceTypeRow);
+
+        return resourceType;
     }
 
-    const resourceType = mapResourceTypeRow(row as ResourceTypeRow);
+    // Several resource types can share one ARM type (Function App and App Service are both
+    // Microsoft.Web/sites), so the one with the lowest sort_order wins.
+    static async findResourceTypeByArmType(armType: string): Promise<ResourceType | null> {
+        const { data: row, error } = await supabaseAdmin
+            .from(RESOURCE_TYPES_TABLE)
+            .select("*")
+            .eq("arm_type", armType)
+            .order("sort_order")
+            .limit(1)
+            .maybeSingle();
 
-    return resourceType;
-}
+        if (error) {
+            throw new Error(`Could not look up resource type for "${armType}": ${error.message}`);
+        }
 
-// Several resource types can share one ARM type (Function App and App Service are both
-// Microsoft.Web/sites), so the one with the lowest sort_order wins.
-export async function findResourceTypeByArmType(armType: string): Promise<ResourceType | null> {
-    const { data: row, error } = await supabaseAdmin
-        .from(RESOURCE_TYPES_TABLE)
-        .select("*")
-        .eq("arm_type", armType)
-        .order("sort_order")
-        .limit(1)
-        .maybeSingle();
+        if (!row) {
+            return null;
+        }
 
-    if (error) {
-        throw new Error(`Could not look up resource type for "${armType}": ${error.message}`);
+        const resourceType = ResourceTypeRepository.mapResourceTypeRow(row as ResourceTypeRow);
+
+        return resourceType;
     }
-
-    if (!row) {
-        return null;
-    }
-
-    const resourceType = mapResourceTypeRow(row as ResourceTypeRow);
-
-    return resourceType;
 }

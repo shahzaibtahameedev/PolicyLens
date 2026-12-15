@@ -1,6 +1,6 @@
-import { POLICY_BUCKET, REGO_CONTENT_TYPE } from "../constants.js";
-import { supabaseAdmin } from "../supabase-client.js";
-import type { PolicyFileEntry, PolicyMetadataEntry } from "../types.js";
+import { POLICY_BUCKET, REGO_CONTENT_TYPE } from "../utils/constants.js";
+import { supabaseAdmin } from "./supabase-client.js";
+import type { PolicyFileEntry, PolicyMetadataEntry } from "../utils/types.js";
 
 type PolicyFileRow = {
     resource_type_id: string;
@@ -13,104 +13,106 @@ type PolicyFileRow = {
 
 const POLICY_FILES_TABLE = "policy_files";
 
-function mapPolicyFileRow(row: PolicyFileRow): PolicyFileEntry {
-    const policyFile: PolicyFileEntry = {
-        resourceTypeId: row.resource_type_id,
-        fileName: row.file_name,
-        storagePath: row.storage_path,
-        metadata: row.metadata,
-        updatedBy: row.updated_by,
-        updatedAt: row.updated_at,
-    };
+export class PolicyRepository {
+    private static mapPolicyFileRow(row: PolicyFileRow): PolicyFileEntry {
+        const policyFile: PolicyFileEntry = {
+            resourceTypeId: row.resource_type_id,
+            fileName: row.file_name,
+            storagePath: row.storage_path,
+            metadata: row.metadata,
+            updatedBy: row.updated_by,
+            updatedAt: row.updated_at,
+        };
 
-    return policyFile;
-}
-
-export async function listPolicyFiles(): Promise<PolicyFileEntry[]> {
-    const { data: rows, error } = await supabaseAdmin.from(POLICY_FILES_TABLE).select("*").order("file_name");
-
-    if (error) {
-        throw new Error(`Could not load policy files: ${error.message}`);
+        return policyFile;
     }
 
-    const policyFileRows = rows as PolicyFileRow[];
-    const policyFiles = policyFileRows.map((row) => mapPolicyFileRow(row));
+    static async listPolicyFiles(): Promise<PolicyFileEntry[]> {
+        const { data: rows, error } = await supabaseAdmin.from(POLICY_FILES_TABLE).select("*").order("file_name");
 
-    return policyFiles;
-}
+        if (error) {
+            throw new Error(`Could not load policy files: ${error.message}`);
+        }
 
-export async function findPolicyFile(resourceTypeId: string): Promise<PolicyFileEntry | null> {
-    const { data: row, error } = await supabaseAdmin
-        .from(POLICY_FILES_TABLE)
-        .select("*")
-        .eq("resource_type_id", resourceTypeId)
-        .maybeSingle();
+        const policyFileRows = rows as PolicyFileRow[];
+        const policyFiles = policyFileRows.map((row) => PolicyRepository.mapPolicyFileRow(row));
 
-    if (error) {
-        throw new Error(`Could not load the policy file for "${resourceTypeId}": ${error.message}`);
+        return policyFiles;
     }
 
-    if (!row) {
-        return null;
+    static async findPolicyFile(resourceTypeId: string): Promise<PolicyFileEntry | null> {
+        const { data: row, error } = await supabaseAdmin
+            .from(POLICY_FILES_TABLE)
+            .select("*")
+            .eq("resource_type_id", resourceTypeId)
+            .maybeSingle();
+
+        if (error) {
+            throw new Error(`Could not load the policy file for "${resourceTypeId}": ${error.message}`);
+        }
+
+        if (!row) {
+            return null;
+        }
+
+        const policyFile = PolicyRepository.mapPolicyFileRow(row as PolicyFileRow);
+
+        return policyFile;
     }
 
-    const policyFile = mapPolicyFileRow(row as PolicyFileRow);
+    static async upsertPolicyFile(
+        resourceTypeId: string,
+        fileName: string,
+        storagePath: string,
+        metadata: PolicyMetadataEntry[],
+        updatedBy: string,
+    ): Promise<PolicyFileEntry> {
+        const updatedAt = new Date().toISOString();
+        const { data: row, error } = await supabaseAdmin
+            .from(POLICY_FILES_TABLE)
+            .upsert(
+                {
+                    resource_type_id: resourceTypeId,
+                    file_name: fileName,
+                    storage_path: storagePath,
+                    metadata,
+                    updated_by: updatedBy,
+                    updated_at: updatedAt,
+                },
+                { onConflict: "resource_type_id" },
+            )
+            .select("*")
+            .single();
 
-    return policyFile;
-}
+        if (error) {
+            throw new Error(`Could not save the policy file row for "${resourceTypeId}": ${error.message}`);
+        }
 
-export async function upsertPolicyFile(
-    resourceTypeId: string,
-    fileName: string,
-    storagePath: string,
-    metadata: PolicyMetadataEntry[],
-    updatedBy: string,
-): Promise<PolicyFileEntry> {
-    const updatedAt = new Date().toISOString();
-    const { data: row, error } = await supabaseAdmin
-        .from(POLICY_FILES_TABLE)
-        .upsert(
-            {
-                resource_type_id: resourceTypeId,
-                file_name: fileName,
-                storage_path: storagePath,
-                metadata,
-                updated_by: updatedBy,
-                updated_at: updatedAt,
-            },
-            { onConflict: "resource_type_id" },
-        )
-        .select("*")
-        .single();
+        const policyFile = PolicyRepository.mapPolicyFileRow(row as PolicyFileRow);
 
-    if (error) {
-        throw new Error(`Could not save the policy file row for "${resourceTypeId}": ${error.message}`);
+        return policyFile;
     }
 
-    const policyFile = mapPolicyFileRow(row as PolicyFileRow);
+    static async downloadPolicyCode(storagePath: string): Promise<string> {
+        const { data: codeBlob, error } = await supabaseAdmin.storage.from(POLICY_BUCKET).download(storagePath);
 
-    return policyFile;
-}
+        if (error) {
+            throw new Error(`Could not download "${storagePath}" from storage: ${error.message}`);
+        }
 
-export async function downloadPolicyCode(storagePath: string): Promise<string> {
-    const { data: codeBlob, error } = await supabaseAdmin.storage.from(POLICY_BUCKET).download(storagePath);
+        const code = await codeBlob.text();
 
-    if (error) {
-        throw new Error(`Could not download "${storagePath}" from storage: ${error.message}`);
+        return code;
     }
 
-    const code = await codeBlob.text();
+    static async uploadPolicyCode(storagePath: string, code: string): Promise<void> {
+        const { error } = await supabaseAdmin.storage.from(POLICY_BUCKET).upload(storagePath, code, {
+            upsert: true,
+            contentType: REGO_CONTENT_TYPE,
+        });
 
-    return code;
-}
-
-export async function uploadPolicyCode(storagePath: string, code: string): Promise<void> {
-    const { error } = await supabaseAdmin.storage.from(POLICY_BUCKET).upload(storagePath, code, {
-        upsert: true,
-        contentType: REGO_CONTENT_TYPE,
-    });
-
-    if (error) {
-        throw new Error(`Could not upload "${storagePath}" to storage: ${error.message}`);
+        if (error) {
+            throw new Error(`Could not upload "${storagePath}" to storage: ${error.message}`);
+        }
     }
 }
