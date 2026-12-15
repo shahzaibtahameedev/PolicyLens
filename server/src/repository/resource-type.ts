@@ -39,6 +39,20 @@ export class ResourceTypeRepository {
         return resourceTypes;
     }
 
+    static async countResourceTypes(): Promise<number> {
+        const { count, error } = await supabaseAdmin
+            .from(RESOURCE_TYPES_TABLE)
+            .select("*", { count: "exact", head: true });
+
+        if (error) {
+            throw new Error(`Could not count resource types: ${error.message}`);
+        }
+
+        const resourceTypeCount = count ?? 0;
+
+        return resourceTypeCount;
+    }
+
     static async findResourceType(resourceTypeId: string): Promise<ResourceType | null> {
         const { data: row, error } = await supabaseAdmin
             .from(RESOURCE_TYPES_TABLE)

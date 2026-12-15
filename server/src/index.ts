@@ -10,7 +10,7 @@ import {
     SERVER_PORT,
 } from "./utils/constants.js";
 import { OpaRepository } from "./repository/opa.js";
-import { ResourceRepository } from "./repository/resource.js";
+import { ResourceTypeRepository } from "./repository/resource-type.js";
 import { getPolicyFileCount, syncPolicyFilesToOpa } from "./services/policy.js";
 
 const app = new Hono();
@@ -18,13 +18,13 @@ const app = new Hono();
 app.get("/api/health", async (context) => {
     const isOpaReachable = await OpaRepository.checkOpaHealth();
     const policyCount = await getPolicyFileCount();
-    const resources = ResourceRepository.readResourceSummaries();
+    const resourceCount = await ResourceTypeRepository.countResourceTypes();
 
     return context.json({
         isOpaReachable,
         opaEndpoint: OPA_ENDPOINT_DISPLAY,
         policyCount,
-        resourceCount: resources.length,
+        resourceCount,
     });
 });
 

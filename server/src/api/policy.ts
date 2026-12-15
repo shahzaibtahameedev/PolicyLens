@@ -1,6 +1,11 @@
 import { Hono } from "hono";
-import { buildSaveResponse } from "../helpers/policy-helper.js";
-import { createPolicyFile, getPolicyOverview, syncPolicyFilesToOpa, updatePolicyFile } from "../services/policy.js";
+import {
+    createPolicyFile,
+    createPolicySaveResponse,
+    getPolicyOverview,
+    syncPolicyFilesToOpa,
+    updatePolicyFile,
+} from "../services/policy.js";
 import {
     HTTP_BAD_REQUEST,
     HTTP_CREATED,
@@ -55,7 +60,7 @@ policyApi.post("/", async (context) => {
     }
 
     const outcome = await createPolicyFile(resourceTypeId, regoCode);
-    const response = buildSaveResponse(context, outcome, HTTP_CREATED);
+    const response = createPolicySaveResponse(context, outcome, HTTP_CREATED);
 
     return response;
 });
@@ -83,7 +88,7 @@ policyApi.put("/:id", async (context) => {
     }
 
     const outcome = await updatePolicyFile(resourceTypeId, regoText);
-    const response = buildSaveResponse(context, outcome, HTTP_OK);
+    const response = createPolicySaveResponse(context, outcome, HTTP_OK);
 
     return response;
 });
