@@ -171,8 +171,7 @@ function getAuditAiJudgment(violation: Violation, resource: Record<string, unkno
     };
 }
 
-// Turns OPA's raw violations into findings. Only the OPA fields are real for now; the
-// rest carries AI_PENDING_TEXT until the AI agent is wired in.
+
 function createAuditFindings(
     violations: Violation[],
     resource: Record<string, unknown>,
